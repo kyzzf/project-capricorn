@@ -141,6 +141,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as CapriService from "./capri/CapriService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -1539,6 +1540,7 @@ export const layerWsRpc = (
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+      const capriService = yield* CapriService.CapriService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -2532,6 +2534,15 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),
+        [WS_METHODS.capriGetSnapshot]: () => capriService.getSnapshot(),
+        [WS_METHODS.capriSubscribe]: () => capriService.subscribe(),
+        [WS_METHODS.capriSubmitCommand]: (input) => capriService.submitCommand(input),
+        [WS_METHODS.capriAnswerDecision]: (input) => capriService.answerDecision(input),
+        [WS_METHODS.capriUpdateTask]: (input) => capriService.updateTask(input),
+        [WS_METHODS.capriUpsertMemory]: (input) => capriService.upsertMemory(input),
+        [WS_METHODS.capriDeleteMemory]: (input) => capriService.deleteMemory(input),
+        [WS_METHODS.capriUpdateEngram]: (input) => capriService.updateEngram(input),
+        [WS_METHODS.capriUpdatePolicy]: (input) => capriService.updatePolicy(input),
         [WS_METHODS.serverGetConfig]: (_input) =>
           loadServerConfig({
             usageLimitsCommand: false,

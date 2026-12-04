@@ -289,6 +289,18 @@ import {
   RelayClientStatusSchema,
 } from "./relayClient.ts";
 import {
+  CapriAnswerDecisionInput,
+  CapriCommandInput,
+  CapriCommandResult,
+  CapriDeleteMemoryInput,
+  CapriOperationError,
+  CapriSnapshot,
+  CapriUpdateEngramInput,
+  CapriUpdatePolicyInput,
+  CapriUpdateTaskInput,
+  CapriUpsertMemoryInput,
+} from "./capri.ts";
+import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationGetWorkflowScriptError,
   OrchestrationV2GetNativeChildWorkError,
@@ -768,6 +780,16 @@ export const WS_METHODS = {
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
+
+  capriGetSnapshot: "capri.getSnapshot",
+  capriSubscribe: "capri.subscribe",
+  capriSubmitCommand: "capri.submitCommand",
+  capriAnswerDecision: "capri.answerDecision",
+  capriUpdateTask: "capri.updateTask",
+  capriUpsertMemory: "capri.upsertMemory",
+  capriDeleteMemory: "capri.deleteMemory",
+  capriUpdateEngram: "capri.updateEngram",
+  capriUpdatePolicy: "capri.updatePolicy",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2599,6 +2621,61 @@ const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTel
   stream: true,
 });
 
+const WsCapriGetSnapshotRpc = Rpc.make(WS_METHODS.capriGetSnapshot, {
+  payload: Schema.Struct({}),
+  success: CapriSnapshot,
+  error: Schema.Union([CapriOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsCapriSubscribeRpc = Rpc.make(WS_METHODS.capriSubscribe, {
+  payload: Schema.Struct({}),
+  success: CapriSnapshot,
+  error: Schema.Union([CapriOperationError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsCapriSubmitCommandRpc = Rpc.make(WS_METHODS.capriSubmitCommand, {
+  payload: CapriCommandInput,
+  success: CapriCommandResult,
+  error: Schema.Union([CapriOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsCapriAnswerDecisionRpc = Rpc.make(WS_METHODS.capriAnswerDecision, {
+  payload: CapriAnswerDecisionInput,
+  success: CapriSnapshot,
+  error: Schema.Union([CapriOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsCapriUpdateTaskRpc = Rpc.make(WS_METHODS.capriUpdateTask, {
+  payload: CapriUpdateTaskInput,
+  success: CapriSnapshot,
+  error: Schema.Union([CapriOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsCapriUpsertMemoryRpc = Rpc.make(WS_METHODS.capriUpsertMemory, {
+  payload: CapriUpsertMemoryInput,
+  success: CapriSnapshot,
+  error: Schema.Union([CapriOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsCapriDeleteMemoryRpc = Rpc.make(WS_METHODS.capriDeleteMemory, {
+  payload: CapriDeleteMemoryInput,
+  success: CapriSnapshot,
+  error: Schema.Union([CapriOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsCapriUpdateEngramRpc = Rpc.make(WS_METHODS.capriUpdateEngram, {
+  payload: CapriUpdateEngramInput,
+  success: CapriSnapshot,
+  error: Schema.Union([CapriOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsCapriUpdatePolicyRpc = Rpc.make(WS_METHODS.capriUpdatePolicy, {
+  payload: CapriUpdatePolicyInput,
+  success: CapriSnapshot,
+  error: Schema.Union([CapriOperationError, EnvironmentAuthorizationError]),
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -2850,6 +2927,15 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,
   WsSubscribeResourceTelemetryRpc,
+  WsCapriGetSnapshotRpc,
+  WsCapriSubscribeRpc,
+  WsCapriSubmitCommandRpc,
+  WsCapriAnswerDecisionRpc,
+  WsCapriUpdateTaskRpc,
+  WsCapriUpsertMemoryRpc,
+  WsCapriDeleteMemoryRpc,
+  WsCapriUpdateEngramRpc,
+  WsCapriUpdatePolicyRpc,
   WsOrchestrationV2DispatchCommandRpc,
   WsOrchestrationV2GetWorkflowScriptRpc,
   WsOrchestrationV2GetNativeChildWorkRpc,
