@@ -1,121 +1,172 @@
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
-  </a>
-</p>
+# Project Capricorn (CAPRI)
 
-<h1 align="center">T3 Code</h1>
+```text
+         .  ·  .
+      . :░▒░:  ·
+    · ░▒▓██▓▒░ .
+     ▒▓█▓▒▓█▓▒
+    · ░▒▓██▓░  ·
+      :░▒▒░:
+        · .
+```
 
-<p align="center">The open-source control plane for coding agents.</p>
+**An autonomous, persistent cognitive orchestration construct.**
 
-<p align="center">
-  <a href="https://t3.codes/download"><strong>Download</strong></a> ·
-  <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
-  <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
-  <a href="https://app.t3.codes">Web</a> ·
-  <a href="./docs/README.md">Docs</a> ·
-  <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
-</p>
+> **Attribution & Unofficial Fork Notice:** Project Capricorn (CAPRI) is an independent, unofficial project derived from the MIT-licensed source code of [T3 Code](https://github.com/pingdotgg/t3code). It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. See [TRADEMARK.md](./TRADEMARK.md) and [LICENSE](./LICENSE).
 
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./.github/readme/hero.webp" width="100%" alt="T3 Code on desktop with a finished Claude thread, next to the phone app asking to approve a command from Codex" />
-  </a>
-</p>
+---
 
-T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
+## Vision
 
-It works with Claude Code, Codex, Cursor, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
+Project Capricorn (**CAPRI**) is a persistent cognitive orchestration layer integrated directly into the development environment (its **Relic**). Rather than acting as another stateless chat sidebar, CAPRI maintains a continuous identity, decomposes natural-language objectives into dependency-aware tasks, surfaces ambiguities through a centralized Decision Queue, constructs structured execution prompts, and dispatches work to underlying coding agents (Codex, Claude Code, Cursor, OpenCode, Antigravity, and others).
 
-## What you get
+**CAPRICORN is the intelligence. The host environment is the Relic. Engrams are its perspectives. Coding agents are its execution units.**
 
-- **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.
-- **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
-- **Desktop, web, and phone.** One server, and every client shows the same threads. There are apps for iOS and Android.
-- **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or [T3 Connect](./docs/user/remote-access.md).
-- **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
-- **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
-- **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
+---
 
-## Install
+## Architecture
 
-### Desktop app
+CAPRI is organized into six modular subsystems isolated inside the monorepo to minimize upstream merge friction:
 
-[Download T3 Code](https://t3.codes/download) for macOS, Windows, or Linux. You can also use a package manager:
+```text
+CAPRICORN
+├── RELIC          (apps/server/src/capri/CapriService.ts)
+│   └── Host integration, WebSocket RPC + live streams, event-driven agent monitoring
+├── SOULKILLER     (apps/server/src/capri/soulkiller.ts, engrams.ts)
+│   └── 11 cognitive Engrams, complexity/uncertainty scoring, adaptive synthesis, prompt builder
+├── MIKOSHI        (apps/server/src/capri/mikoshi.ts)
+│   └── 6-tier persistent SQLite memory, selective retrieval, episodic learning, JSON export
+├── ORCHESTRATOR   (apps/server/src/capri/CapriService.ts, commands.ts)
+│   └── 12-state dependency-aware task queue, centralized Decision Queue, crash recovery, agent dispatch
+├── BLACKWALL      (apps/server/src/capri/blackwall.ts)
+│   └── 4 autonomy levels, destructive/security guardrails, token & concurrency budgets, audit log
+└── MANIFESTATION  (apps/web/src/capri/)
+    └── Floating animated ASCII construct, 10 behavioral states, context-aware anchoring, Relic Console UI
+```
 
-| Platform       | Command                                                              |
-| -------------- | -------------------------------------------------------------------- |
-| macOS          | `brew install --cask t3-code`                                        |
-| Windows        | `winget install T3Tools.T3Code` or `scoop install extras/t3code`     |
-| Arch Linux     | `yay -S t3code-bin`                                                  |
-| Nix            | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`         |
-| Debian, Ubuntu | `.deb` from [Releases](https://github.com/pingdotgg/t3code/releases) |
+All shared wire schemas and RPC contracts live in [`packages/contracts/src/capri.ts`](./packages/contracts/src/capri.ts), and persistent state is stored in SQLite via [`apps/server/src/persistence/Migrations/128_CapricornState.ts`](./apps/server/src/persistence/Migrations/128_CapricornState.ts).
 
-### Command line
+---
 
-This installs the `t3` command. Run `t3` to start the server and open the web app.
+## Core Capabilities
+
+### 1. The Engram Architecture (11 Cognitive Perspectives)
+
+Instead of spinning up eleven separate LLM instances on every prompt, CAPRI models specialized reasoning perspectives as structured **Engrams**:
+
+| Engram         | Cognitive Function                                         |
+| -------------- | ---------------------------------------------------------- |
+| **Architect**  | System design, modularity, and structural boundaries       |
+| **Engineer**   | Concrete implementation, type safety, and edge cases       |
+| **Strategist** | Prioritization, sequencing, and dependency ordering        |
+| **Skeptic**    | Challenging assumptions and surfacing underspecified scope |
+| **Guardian**   | Security, privacy, secret safety, and blast-radius control |
+| **Designer**   | User experience, visual hierarchy, and ergonomics          |
+| **Optimizer**  | Token efficiency, rendering cost, and runtime performance  |
+| **Researcher** | Codebase grounding and technical discovery                 |
+| **Auditor**    | Falsifiable acceptance criteria, testing, and verification |
+| **Pragmatist** | Simplicity, YAGNI, and minimal vertical slices             |
+| **Visionary**  | Creative reframings and high-leverage product craft        |
+
+### 2. SOULKILLER: Token-Efficient Adaptive Synthesis
+
+SOULKILLER scores task complexity and uncertainty deterministically and selects the cheapest reasoning mode capable of handling the request:
+
+- **REFLEX:** Direct interpretation for simple, localized tasks (zero Engram overhead).
+- **SYNTHESIS:** Selects 2 to 4 relevant Engrams and consolidates their perspectives in one pass.
+- **CONVERGENCE:** Multi-perspective evaluation with targeted critique where meaningful uncertainty exists.
+- **COUNCIL:** Deep evaluation for high-risk, ambiguous, or multi-system architectural tasks.
+
+Synthesis is evidence-weighted rather than majority-vote: a single well-supported objection (for example from Guardian or Skeptic) overrides weaker consensus and holds execution for user authorization.
+
+### 3. Persistent Task Queue & Centralized Decision Queue
+
+Every objective enters a durable SQLite-backed task lifecycle (`INBOX`, `ANALYZING`, `AWAITING_INPUT`, `PLANNING`, `QUEUED`, `READY`, `EXECUTING`, `VERIFYING`, `BLOCKED`, `COMPLETED`, `FAILED`, `CANCELLED`).
+
+- Missing architectural decisions move only that task to `AWAITING_INPUT` and surface concise options with trade-offs and a recommended default in the centralized **Decision Queue**, while unrelated tasks keep progressing.
+- Answering a decision persists the preference in **MIKOSHI**, regenerates the execution prompt, and resumes the task automatically.
+- Tasks dispatch to real coding agent threads via `ThreadLaunchService` and are monitored reactively via `EventSink` with zero LLM polling.
+
+### 4. MIKOSHI: Six-Tier Persistent Memory
+
+MIKOSHI stores structured memories in SQLite across six tiers: `identity`, `user`, `project`, `episodic`, `procedural`, and `working`. Retrieval is selective and token-bounded so full conversation history is never dumped into context. All memories can be inspected, added, deleted, and exported as JSON from the Relic Console.
+
+### 5. BLACKWALL: Autonomy & Safety Boundaries
+
+BLACKWALL enforces four configurable autonomy levels:
+
+- **OBSERVER:** Analyzes and recommends without dispatching.
+- **ASSISTANT:** Synthesizes plans and prompts, requiring approval before dispatch (default).
+- **ORCHESTRATOR:** Dispatches authorized unblocked tasks and asks when clarification is needed.
+- **AUTONOMOUS:** Manages approved objectives, dependencies, and verification within configured budgets.
+
+Destructive operations, credential exposure, external side-effects, token budgets, concurrency caps, and recursive loop limits are enforced across all levels, backed by a global stop/resume toggle and a persistent audit log. External content is wrapped inside `<untrusted-data>` boundaries.
+
+### 6. MANIFESTATION: The Living Construct
+
+CAPRI inhabits the interface as a lightweight, floating animated ASCII/Unicode construct with 10 deterministic behavioral states (`dormant`, `listening`, `thinking`, `synthesizing`, `awaiting_input`, `dispatching`, `executing`, `warning`, `completed`, `error`). It shifts smoothly between screen anchors based on operational state and automatically pauses rendering when the tab is hidden or `prefers-reduced-motion` is enabled.
+
+Press **`Cmd+Shift+K`** (macOS) or **`Ctrl+Shift+K`** (Windows/Linux), or click the floating construct, to open the 6-tab **Relic Console** (`Construct`, `Queue`, `Decisions`, `Mikoshi`, `Engrams`, `Blackwall`).
+
+---
+
+## Commands & Directives
+
+CAPRI supports both slash commands and natural-language directives:
+
+```text
+/capri
+/capri task <objective>
+/capri queue
+/capri status
+/capri focus
+/capri plan <objective>
+/capri review <scope>
+/capri ask <question>
+/capri memory
+/capri engrams
+/capri pause
+/capri resume
+/capri budget
+```
+
+Natural-language examples:
+
+- _"Build a modular authentication system for this project."_
+- _"Give this task to Codex and have Claude review the implementation."_
+- _"What decisions are currently blocking progress?"_
+- _"Continue everything that doesn't require my approval."_
+- _"Find a cheaper way of completing these tasks."_
+
+---
+
+## Getting Started
+
+### Prerequisites
+
+- Node.js 24+ (26 recommended)
+- pnpm (`pnpm@12+`)
+
+### Install & Run
 
 ```bash
-curl -fsSL https://t3.codes/install.sh | sh
+pnpm install
+pnpm dev
 ```
 
-On Windows, in PowerShell:
+Open the local URL printed by Vite (default `http://localhost:5733/`), pair using the one-time pairing URL printed in the server log, then click the floating **CAPRI** construct or press **`Cmd+Shift+K`**.
 
-```powershell
-irm https://t3.codes/install.ps1 | iex
+### Run CAPRI Tests
+
+```bash
+./node_modules/.bin/vp test run \
+  apps/server/src/capri/capri.test.ts \
+  apps/server/src/capri/CapriService.integration.test.ts \
+  apps/web/src/capri/CapriAsciiEngine.test.ts
 ```
 
-To try it once without an install, run `npx t3@latest`.
-
-### Phone
-
-Get the app from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code). Then follow [remote access](./docs/user/remote-access.md) to connect it to your computer.
-
-### Sign in to an agent
-
-T3 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
-
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
-
-## "Wait, what are you selling me?"
-
-Nothing. We built T3 Code because we wanted the best possible development experience with agents. We were inspired by existing solutions like the Codex desktop app, Conductor, Claude Desktop and Cursor Glass, but none met our bar.
-
-We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, we want you to have everything you need to fork the source code and build the tool that you want, under your own name and branding.
-
-## Documentation
-
-- [Install and first run](./docs/user/install.md)
-- [Remote access from a phone or another machine](./docs/user/remote-access.md)
-- [Permission modes](./docs/user/permission-modes.md)
-- [Source control](./docs/user/source-control.md)
-- [Connect outside agents over MCP](./docs/user/outside-agents.md)
-- [FAQ](./docs/user/faq.md)
-
-[All docs](./docs/README.md) has the full list.
-
-## Contributing
-
-We have limited review capacity. Small, focused fixes are the most likely to be merged. Features need an approved discussion first.
-
-- Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you report a bug or open a pull request.
-- Put feature requests in [Ideas](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
-- Build from source with the [development runbook](./docs/operations/00_development.md#first-checkout). The [architecture overview](./docs/internals/01_architecture.md) explains how it works.
-- Get help in [Discord](https://discord.gg/jn4EGJjrvv).
+---
 
 ## License
 
-The source code in this repository is licensed under the [MIT License](./LICENSE).
-
-## Trademarks and forks
-
-The MIT license applies **only to the source code**. It does not grant any rights to T3 Tools, Inc.'s trademarks, branding, or trade dress, including the **T3 Code** name, wordmark, logos, and application icons.
-
-If you fork, redistribute, or build on T3 Code's source code:
-
-- **Use your own branding.** Replace the T3 Code name, wordmark, logos, and application icons in any public fork, redistributed build, website, package, or app store listing.
-- **Be explicitly clear that your project is unofficial.** Do not use the T3 Code name, wordmark, logo, or branding in your own projects without making it unmistakably clear that your project is unofficial and not affiliated with or endorsed by T3 Tools, Inc.
-
-Using our name, wordmark, logo, or branding in a way that suggests official status or affiliation is trademark infringement and unlawful. **Any project indicating or implying that it is an official version of T3 Code when it is not will be pursued to the full extent of the law.**
-
-See [TRADEMARK.md](./TRADEMARK.md) for the full trademark and branding policy.
+Source code is licensed under the [MIT License](./LICENSE).
