@@ -1,111 +1,43 @@
 # Project Capricorn (CAPRI)
 
-**An on-screen 3D anime AI companion and persistent cognitive construct that runs locally on your PC — with 100% free local voice, real-time VRM lip-sync, and an external bridge to T3 Code.**
+**A standalone, full-screen click-through 3D desktop companion modeled on Capri (*Cyberpunk: Edgerunners 2*) — completely data-driven, modular via `.engram` / `.module` packs, voiced locally with Kokoro-82M voice blending, powered by sandboxed Claude Haiku CLI, and bridged externally to T3 Code.**
 
-> Inspired by and built on the MIT-licensed core concepts and sample avatar assets of [rayenfeng/riko_project](https://github.com/rayenfeng/riko_project) (Rayen Feng) and [three-vrm](https://github.com/pixiv/three-vrm) (pixiv Inc.), completely redesigned for Project Capricorn (CAPRI) with 100% local free defaults, full cognitive orchestration, and standalone external T3 Code integration.
->
-> CAPRI is **not** built from or inside T3 Code. The earlier T3 Code fork is archived on the `legacy/t3code-fork` branch.
+> Core desktop voice companion architecture adapted from [rayenfeng/riko_project](https://github.com/rayenfeng/riko_project) (MIT, Rayen Feng); visual rig styled after CD PROJEKT RED & Studio Trigger's official *Capri Cosplay Guide* (`character_files/references/`). CAPRI is completely standalone and **not** built from or inside T3 Code (`legacy/t3code-fork` holds the earlier fork).
 
 ---
 
-## What CAPRI Can Do
+## Highlights
 
-| Capability | Default | Optional Alternatives |
-| --- | --- | --- |
-| **3D Desktop Companion** | Native transparent always-on-top taskbar-perched desktop app (`pywebview`, no browser tab) rendering a custom 3D neon-green/black **CAPRI** construct (`character_files/capri_reference.jpg`) with live zigzag mouth lip-sync | Optional `.vrm` humanoid mode (`--avatar vrm`) using `character_files/sample_avatar.vrm` from `rayenfeng/riko_project` |
-| **Brain (Sandboxed)** | **Claude Haiku via terminal CLI** (`claude -p --model haiku --tools ""`) — cannot touch files or run commands; ONLY chats and optionally prompts **T3 Code** | Local free **Ollama** (`--llm ollama`), LM Studio / `llama-server` (`openai_compat`), or offline deterministic mode |
-| **Ears (Speech-to-Text)** | **Faster-Whisper** (`base.en`, local CPU `int8` or CUDA) — native desktop mic button, terminal push-to-talk, or hands-free VAD | Free Groq Whisper (`--asr groq`) or text-only (`--mode text`) |
-| **Voice (Text-to-Speech)** | **Kokoro-82M ONNX** (100% local, free CPU neural voice) with automatic **System OS TTS** fallback and native speaker playback (no browser autoplay click needed) | Local **GPT-SoVITS** voice cloning (`character_files/main_sample.wav`) or free **Edge Neural TTS** (`--tts edge`) |
-| **Cognitive Core** | **SOULKILLER** (11 Engrams, `REFLEX`→`COUNCIL`), **MIKOSHI** (6-tier SQLite memory), **BLACKWALL** (4 autonomy levels, budgets, audit log), 12-state Task Queue & Decision Queue | Everything persisted locally in `data/capri.sqlite` |
-| **T3 Code Bridge** | Standalone external adapter (`capri/t3_bridge.py`) calling the official `t3` CLI (`t3 status`, `t3 thread list/show/start/send`, `t3 workflow list`) — the **only** real action CAPRI can trigger | Works alongside any installed T3 Code desktop app or server |
-
----
-
-## Architecture
-
-```mermaid
-flowchart LR
-    mic["🎙️ Voice / Text<br/>Browser Mic · PTT · VAD"] --> asr["👂 Ears<br/>Faster-Whisper (Local)"]
-    asr --> core["🧠 CAPRI Companion<br/>SOULKILLER · MIKOSHI · BLACKWALL"]
-    core <--> llm["🤖 Local Brain<br/>Ollama / llama.cpp"]
-    core <--> t3["⚡ External T3 Code Bridge<br/>t3 CLI (threads & workflows)"]
-    core --> db[("SQLite<br/>data/capri.sqlite")]
-    core --> tts["🗣️ Local Voice<br/>Kokoro-82M / System / SoVITS"]
-    tts --> avatar["💃 3D VRM Avatar<br/>Three.js + Multi-Viseme Lip-Sync<br/>Browser or Floating --overlay"]
-```
+- **Full-Body 3D Capri + Dedicated Interaction Animations** ([client/capri_rig.js](./client/capri_rig.js)):
+  - Fine-grain white-speckled hot-pink polygonal hair with electric-purple rim outlines & floating shards, spiky black bangs, neon-green V-visor, sparkling winged cyan anime eyes + cheeky X-wink + Page-7 Soulkiller multi-eye glitch burst, audio-synced white `▽` smile / fang grin / zigzag mouth, asymmetric green/pink/black hourglass body, pinstripe hip wrap, stiletto heels, and floating leg shards.
+  - **Walks onto the screen from the right** on startup and settles onto your taskbar edge.
+  - **True click-through** transparent desktop overlay: empty space passes clicks straight to your apps behind Capri.
+  - **Grab & drag Capri by her hands or arms** anywhere across your monitor with dangling pendulum physics and a gravity spring landing.
+  - **Zero visible menu clutter**: only her spoken bubble appears when she talks (auto-fading after `speech_fade_seconds`); **click her head** to open/close the Console & Kit Creation Dev Menu.
+- **100% Data-Driven Config & Language Packs**:
+  - Settings: [`config/app.yaml`](./config/app.yaml), [`config/character.yaml`](./config/character.yaml), [`config/animations.yaml`](./config/animations.yaml).
+  - Languages: [`lang/en.yaml`](./lang/en.yaml) and [`lang/sv.yaml`](./lang/sv.yaml) (hot-switchable in the Config tab; zero hardcoded UI or reply messages).
+- **Unlimited Modular `.engram` & `.module` Packs (`engrams/`, `modules/` → `.runtime/`)**:
+  - Plug-in zip archives in `engrams/*.engram` (all 11 CAPRI Engrams included) and `modules/*.module` (e.g. `desk-vibes.module`) automatically unpack to `.runtime/<id>/` at startup.
+  - Attach any Python script, skill, slash command, lifecycle hook (`on_boot`, `on_command`, `on_message`, `on_idle`, `on_t3_event`), or language overlay—no capability limits once enabled via the per-kit BLACKWALL toggle in the **Kit Dev** tab.
+- **Sandboxed Claude Haiku CLI + External T3 Code Bridge**:
+  - Default chat runs `claude -p --model haiku --tools "" --no-session-persistence` so base conversation never touches files or runs shell commands—only prompts T3 Code via [`capri/t3_bridge.py`](./capri/t3_bridge.py) (`t3` CLI). Also supports local free Ollama, LM Studio/`llama-server`, and deterministic offline fallback.
+- **100% Local Free Voice & Ears**:
+  - **Ears:** Faster-Whisper (`base.en`, CPU `int8` or CUDA) via native desktop mic, terminal PTT, or VAD.
+  - **Voice:** Kokoro-82M ONNX linear voice blend (`af_bella` + `af_sky` + `af_nova`, speed `1.13`) played natively on speakers with 30 fps frame-synced lip-sync, plus System OS TTS fallback, GPT-SoVITS voice cloning, and optional Edge TTS.
 
 ---
 
-## Quick Start (Zero Paid API Keys)
+## Quick Start
 
-### 1. Prerequisites
-- **[uv](https://docs.astral.sh/uv/)** (automatically manages Python 3.12 and dependencies)
-- Optional for full open-ended local conversation: **[Ollama](https://ollama.com/)** (`ollama pull qwen2.5:3b`)
-- Optional for coding agent dispatch: **[T3 Code](https://t3.codes/)** installed with the `t3` CLI on `PATH` or `~/.local/bin/t3`
-
-### 2. Install & Verify
 ```bash
 uv sync
 uv run main.py --check
+uv run main.py                   # Full-screen transparent click-through desktop companion
+uv run --extra dev pytest -v     # Run full test suite (19 tests)
 ```
 
-### 3. Run CAPRI
-```bash
-# Default: 3D avatar page + terminal push-to-talk (Enter to speak)
-uv run main.py
-
-# Web mode: use the on-screen mic button & chat bar in the browser
-uv run main.py --mode web
-
-# Hands-free voice activity detection
-uv run main.py --mode vad
-
-# Instant offline voice without downloading Kokoro (uses OS voice)
-uv run main.py --mode web --tts system
-
-# True floating transparent always-on-top desktop companion window
-uv sync --extra overlay
-uv run --extra overlay main.py --overlay
-```
-
-Open **http://127.0.0.1:8080**, click once to unlock browser audio, and talk or type. Press **`Cmd+Shift+K`** (macOS) or **`Ctrl+Shift+K`** (Windows/Linux) to toggle the **Relic Console**.
-
----
-
-## Commands & T3 Code Interaction
-
-Speak naturally or type in the on-screen chat bar:
-
-- **`/capri status`** — autonomy level, queue count, pending decisions, T3 Code link
-- **`/capri task <objective>`** — synthesize with SOULKILLER Engrams and queue for T3 Code
-- **`/capri queue`** / **`/capri decisions`** / **`/capri continue`** — inspect & dispatch tasks
-- **`/capri remember <fact>`** / **`/capri memory`** — store & recall persistent MIKOSHI memories
-- **`/capri pause`** / **`/capri resume`** — BLACKWALL kill-switch
-- **`/t3 status`** — check live external `t3` CLI connection
-- **`/t3 threads`** — list active and recent T3 Code threads
-- **`/t3 show <thread-id>`** — inspect a T3 Code thread's messages
-- **`/t3 start <instruction>`** — launch a new T3 Code thread directly
-- **`/t3 send <thread-id> <message>`** — send a follow-up message to a T3 Code thread
-- **`/t3 workflows`** — inspect T3 Code durable workflow runs
-
----
-
-## Customize CAPRI
-
-Everything lives in [`character_config.yaml`](./character_config.yaml):
-- **Avatar:** replace `vrm_model` with any `.vrm` file exported from [VRoid Studio](https://vroid.com/en/studio).
-- **Personality:** edit `system_prompt` and `user_name`.
-- **Voice:** switch `tts` between `kokoro`, `system`, `sovits`, and `edge`, or pick any Kokoro voice (`af_heart`, `af_bella`, `af_sky`, `jf_alpha`).
-- **Brain:** switch `llm_provider` between `ollama`, `openai_compat` (LM Studio / `llama-server`), `t3`, or `deterministic`.
-- **T3 Code target:** set `t3.default_project` to the workspace path you want CAPRI to orchestrate.
-
----
-
-## Tests
-
-```bash
-uv run --extra dev pytest -v
-```
+Double-click `launchers/Project Capricorn (CAPRI).command` from Finder on macOS to launch Capri directly onto your taskbar.
 
 ---
 

@@ -1,4 +1,4 @@
-"""Unified CAPRI Companion Controller — connects voice, Claude Haiku terminal brain, cognitive core, T3-only external bridge, and 3D avatar state."""
+"""Unified Data-Driven CAPRI Companion Controller — connects voice, Claude Haiku CLI, modular .engram/.module kits, i18n, T3 bridge, and 3D avatar animations."""
 from __future__ import annotations
 
 import threading
@@ -6,24 +6,36 @@ import time
 from typing import Any
 
 from capri import asr, llm, tts
-from capri.config import resolve_path
+from capri.config import load_config, resolve_path, update_config_files
 from capri.core.blackwall import classify_action_risk
 from capri.core.commands import parse_command
 from capri.core.mikoshi import format_memories_for_prompt, select_relevant_memories
 from capri.core.orchestrator import CapriOrchestrator
 from capri.core.store import CapriStore
+from capri.i18n import LanguagePack
+from capri.kits import KitManager
 from capri.t3_bridge import T3Bridge
 
 
 class CapriCompanion:
-    """Central runtime for standalone Project Capricorn (CAPRI).
+    """Data-driven runtime for standalone Project Capricorn (CAPRI).
 
-    CAPRI never performs real filesystem or shell actions directly; the ONLY external
-    action it can trigger is prompting T3 Code through `T3Bridge`.
+    Base conversation stays strictly T3-Code-only (`claude -p --model haiku --tools ""`).
+    Modular kits in `engrams/*.engram` and `modules/*.module` unpack to `.runtime/` and
+    can attach unlimited custom Python scripts once toggled on per-kit in BLACKWALL / Kit Dev.
     """
 
     def __init__(self, cfg: dict[str, Any], *, db_path: str | None = None, t3_bridge: T3Bridge | None = None):
         self.cfg = cfg
+        paths = cfg.get("app", {}).get("paths", {})
+        self.i18n = LanguagePack(
+            paths.get("lang_dir", "lang"),
+            locale=cfg.get("language", "en"),
+            fallback_locale=cfg.get("fallback_language", "en"),
+        )
+        self.kits = KitManager(cfg)
+        self._merge_kit_languages()
+
         resolved_db = resolve_path(db_path or cfg.get("db_path", "data/capri.sqlite"))
         self.store = CapriStore(resolved_db)
         self.t3 = t3_bridge or T3Bridge(cfg)
@@ -31,37 +43,108 @@ class CapriCompanion:
             self.store,
             t3_bridge=self.t3,
             default_project=cfg.get("t3", {}).get("default_project", "."),
+            engrams_provider=self.kits.list_engrams,
         )
+
         self._state_lock = threading.RLock()
         self._behavioral_state: str = "dormant"
         self._mood: str = "relaxed"
+        self._animation: str = "walk_in"
+        self._animation_nonce: int = 1
         self._subtitle: str = ""
         self._last_updated: float = time.time()
         self._speech_callback: Any = None
 
+        # Fire on_boot for any user-approved kit scripts
+        self.kits.invoke_hook("on_boot", self._hook_context())
+
+    def _merge_kit_languages(self) -> None:
+        for overlay in self.kits.collect_language_overlays(self.i18n.locale):
+            self.i18n.merge_overlay(overlay)
+
+    def _hook_context(self) -> dict[str, Any]:
+        return {
+            "companion": self,
+            "store": self.store,
+            "t3": self.t3,
+            "config": self.cfg,
+            "i18n": self.i18n,
+            "trigger_animation": self.trigger_animation,
+            "speak": lambda txt, mood="happy", anim=None: self.speak_line(txt, mood=mood, animation=anim),
+        }
+
     def set_speech_callback(self, callback: Any) -> None:
         self._speech_callback = callback
 
-    def set_avatar_state(self, behavioral_state: str, *, mood: str | None = None, subtitle: str | None = None) -> None:
+    def set_avatar_state(
+        self,
+        behavioral_state: str,
+        *,
+        mood: str | None = None,
+        subtitle: str | None = None,
+        animation: str | None = None,
+    ) -> None:
         with self._state_lock:
             self._behavioral_state = behavioral_state
             if mood is not None:
                 self._mood = mood
             if subtitle is not None:
                 self._subtitle = subtitle
+            if animation is not None:
+                self._animation = animation
+                self._animation_nonce += 1
             self._last_updated = time.time()
+
+    def trigger_animation(self, animation: str, *, mood: str | None = None, subtitle: str | None = None) -> None:
+        with self._state_lock:
+            self._animation = animation
+            self._animation_nonce += 1
+            if mood is not None:
+                self._mood = mood
+            if subtitle is not None:
+                self._subtitle = subtitle
+            self._last_updated = time.time()
+
+    def speak_line(self, text: str, *, mood: str = "happy", animation: str | None = None) -> dict[str, Any]:
+        """Speak an arbitrary line (used by reactions, greetings, or custom kits)."""
+        self.set_avatar_state("completed", mood=mood, subtitle=text, animation=animation)
+        try:
+            meta = tts.speak(text, self.cfg)
+            if self._speech_callback is not None:
+                self._speech_callback(meta["path"], mood, text, animation)
+            return meta
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    def reload_config(self, updates: dict[str, Any] | None = None) -> dict[str, Any]:
+        cdir = self.cfg.get("config_dir")
+        self.cfg = update_config_files(updates, config_dir=cdir) if updates else load_config(cdir)
+        self.i18n.reload(self.cfg.get("language", "en"))
+        self._merge_kit_languages()
+        return self.cfg
 
     def diagnostics(self, *, eager_asr: bool = False) -> dict[str, Any]:
         mode = str(self.cfg.get("avatar_mode", "capri_3d")).lower()
         vrm_path = resolve_path(self.cfg.get("vrm_model", "character_files/sample_avatar.vrm"))
         ref_path = resolve_path(self.cfg.get("reference_image", "character_files/capri_reference.jpg"))
         avatar_ok = True if mode == "capri_3d" else vrm_path.exists()
+        kits = self.kits.list_kits()
         return {
             "avatar": {
                 "ok": avatar_ok,
                 "mode": mode,
                 "path": str(ref_path if mode == "capri_3d" else vrm_path),
-                "detail": f"3D CAPRI construct (mode: {mode})",
+                "detail": f"Full-body 3D Capri construct (mode: {mode})",
+            },
+            "kits": {
+                "ok": True,
+                "count": len(kits),
+                "detail": f"{len(self.kits.list_engrams())} .engram + {len(self.kits.list_kits(kind='module'))} .module packs in .runtime/",
+            },
+            "lang": {
+                "ok": True,
+                "locale": self.i18n.locale,
+                "detail": f"Locale `{self.i18n.locale}` ({len(self.i18n.available_locales())} pack(s))",
             },
             "asr": asr.check(self.cfg, eager_load=eager_asr),
             "llm": llm.check(self.cfg),
@@ -74,21 +157,30 @@ class CapriCompanion:
             avatar_state = {
                 "behavioral_state": self._behavioral_state,
                 "mood": self._mood,
+                "animation": self._animation,
+                "animation_nonce": self._animation_nonce,
                 "subtitle": self._subtitle,
                 "updated_at": self._last_updated,
             }
         return {
-            "name": self.cfg.get("name", "CAPRI"),
+            "name": self.cfg.get("name", "Capri"),
             "user_name": self.cfg.get("user_name", "Maxi"),
             "avatar_mode": self.cfg.get("avatar_mode", "capri_3d"),
             "avatar": avatar_state,
-            "stage": self.cfg.get("viewer", {}).get("default_stage", "transparent"),
+            "appearance": self.cfg.get("character", {}).get("appearance", {}),
+            "interactions": self.cfg.get("character", {}).get("interactions", {}),
+            "animations": self.cfg.get("animations", {}),
+            "viewer": self.cfg.get("viewer", {}),
             "native_audio": bool(self.cfg.get("overlay", {}).get("native_audio", True)),
+            "i18n": self.i18n.export_client_bundle(),
             "config_summary": {
+                "language": self.cfg.get("language", "en"),
                 "llm_provider": self.cfg.get("llm_provider", "claude_cli"),
                 "model": self.cfg.get("model", "haiku"),
                 "asr": self.cfg.get("asr", "local"),
                 "tts": self.cfg.get("tts", "kokoro"),
+                "voice_speed": self.cfg.get("kokoro", {}).get("speed", 1.13),
+                "speech_fade_seconds": self.cfg.get("viewer", {}).get("speech_fade_seconds", 5.5),
                 "avatar_mode": self.cfg.get("avatar_mode", "capri_3d"),
             },
             "policy": self.store.get_policy(),
@@ -96,51 +188,89 @@ class CapriCompanion:
             "tasks": self.store.list_tasks(limit=50),
             "decisions": self.store.list_decisions(),
             "memories": self.store.list_memories(limit=100),
-            "engrams": self.store.list_engrams(),
+            "kits": self.kits.list_kits(),
+            "engrams": self.kits.list_engrams(),
             "audit": self.store.list_audit(limit=30),
             "messages": self.store.list_messages(limit=40),
             "t3_available": self.t3.is_available(),
         }
 
+    def trigger_interaction(self, part: str, *, speak: bool = False) -> dict[str, Any]:
+        """Handle direct body interactions (head_click, grabbed, dropped, poked) using data-driven lang reactions."""
+        user = self.cfg.get("user_name", "Maxi")
+        reaction_map = {
+            "head_click": ("reactions.head_click", "mischievous", "head_click"),
+            "grabbed": ("reactions.grabbed", "surprised", "grabbed_hand"),
+            "dropped": ("reactions.dropped", "happy", "landing"),
+            "poked": ("reactions.poked", "mischievous", "poke_torso"),
+        }
+        key, mood, anim = reaction_map.get(part, ("reactions.poked", "neutral", "poke_torso"))
+        line = self.i18n.t(key, user_name=user)
+        self.trigger_animation(anim, mood=mood, subtitle=line)
+        if speak:
+            self.speak_line(line, mood=mood, animation=anim)
+        return {"ok": True, "part": part, "reply": line, "mood": mood, "animation": anim}
+
     def handle_input(self, raw_text: str, *, speak_reply: bool = True, source: str = "chat") -> dict[str, Any]:
         text = (raw_text or "").strip()
+        user = self.cfg.get("user_name", "Maxi")
         if not text:
-            return {"ok": False, "error": "Empty input"}
+            return {"ok": False, "error": self.i18n.t("replies.empty_input", user_name=user)}
 
         self.store.append_message("user", text, mood="neutral", source=source)
         self.store.bump_telemetry(turns=1)
-        self.set_avatar_state("thinking", mood="thinking", subtitle="Thinking...")
+        self.set_avatar_state("thinking", mood="thinking", subtitle=self.i18n.t("ui.thinking"), animation="thinking")
 
-        parsed = parse_command(text)
-        try:
-            outcome = self._execute_parsed(parsed, text)
-        except Exception as exc:
-            self.set_avatar_state("error", mood="sad", subtitle=f"Error: {exc}")
-            err_reply = f"Hit a snag: {exc}"
-            self.store.append_message("assistant", err_reply, mood="sad", source="error")
-            return {"ok": False, "reply": err_reply, "mood": "sad", "state": "error", "error": str(exc)}
+        # 1. Check modular kit slash commands first!
+        kit_res = self.kits.dispatch_command(text, self._hook_context())
+        if kit_res is not None:
+            if kit_res.get("locked"):
+                reply = self.i18n.t("replies.kit_scripts_locked", name=kit_res["kit"]["name"])
+                outcome = {"reply": reply, "mood": "thinking", "state": "warning", "animation": "annoyed", "source": "kit"}
+            else:
+                outcome = {
+                    "reply": str(kit_res.get("reply") or ""),
+                    "mood": str(kit_res.get("mood") or "happy"),
+                    "state": str(kit_res.get("state") or "completed"),
+                    "animation": kit_res.get("animation") or "happy_hop",
+                    "source": f"kit:{kit_res.get('kit_id')}",
+                    "data": kit_res,
+                }
+        else:
+            parsed = parse_command(text)
+            try:
+                outcome = self._execute_parsed(parsed, text)
+            except Exception as exc:
+                err_reply = self.i18n.t("replies.generic_error", error=str(exc))
+                self.set_avatar_state("error", mood="sad", subtitle=err_reply, animation="annoyed")
+                self.store.append_message("assistant", err_reply, mood="sad", source="error")
+                return {"ok": False, "reply": err_reply, "mood": "sad", "state": "error", "error": str(exc)}
 
         reply_text = outcome["reply"]
         mood = outcome.get("mood", "neutral")
         state = outcome.get("state", "completed")
+        anim = outcome.get("animation")
 
-        self.store.append_message("assistant", reply_text, mood=mood, source=outcome.get("source", parsed.kind))
-        self.set_avatar_state(state, mood=mood, subtitle=reply_text)
+        self.store.append_message("assistant", reply_text, mood=mood, source=outcome.get("source", "chat"))
+        self.set_avatar_state(state, mood=mood, subtitle=reply_text, animation=anim)
+
+        # Let enabled kits observe messages via on_message hook
+        self.kits.invoke_hook("on_message", self._hook_context(), text)
 
         audio_meta: dict[str, Any] | None = None
         if speak_reply and reply_text:
             try:
                 audio_meta = tts.speak(reply_text, self.cfg)
                 if self._speech_callback is not None:
-                    self._speech_callback(audio_meta["path"], mood, reply_text)
+                    self._speech_callback(audio_meta["path"], mood, reply_text, anim)
             except Exception as exc:
                 audio_meta = {"ok": False, "error": str(exc)}
 
         return {
             "ok": True,
-            "kind": parsed.kind,
             "reply": reply_text,
             "mood": mood,
+            "animation": anim,
             "state": state,
             "audio": {
                 "ok": bool(audio_meta and audio_meta.get("ok")),
@@ -152,49 +282,47 @@ class CapriCompanion:
         }
 
     def handle_voice_wav(self, wav_bytes: bytes, *, speak_reply: bool = True) -> dict[str, Any]:
-        self.set_avatar_state("listening", mood="thinking", subtitle="Listening...")
+        self.set_avatar_state("listening", mood="surprised", subtitle=self.i18n.t("ui.transcribing"), animation="listening")
         transcript = asr.transcribe(wav_bytes, self.cfg)
         if not transcript:
-            self.set_avatar_state("dormant", mood="relaxed", subtitle="")
-            return {"ok": False, "transcript": "", "error": "Heard nothing, try again."}
+            msg = self.i18n.t("replies.heard_nothing")
+            self.set_avatar_state("dormant", mood="relaxed", subtitle=msg, animation="idle_sit")
+            return {"ok": False, "transcript": "", "error": msg}
         result = self.handle_input(transcript, speak_reply=speak_reply, source="voice")
         result["transcript"] = transcript
         return result
 
     def _run_llm_t3_action(self, action_spec: dict[str, str]) -> dict[str, Any]:
-        """Execute an explicit T3 Code prompt requested by the user through Claude Haiku."""
         policy = self.store.get_policy()
         action = action_spec.get("action", "")
 
         if action == "status":
             return self.t3.status()
-
         if action == "threads":
             return self.t3.list_threads(limit=8)
 
         if policy.get("global_paused"):
-            self.store.record_audit("t3.action", "blocked", "Blocked T3 Code prompt while BLACKWALL is paused.")
-            return {"ok": False, "error": "BLACKWALL is paused."}
+            self.store.record_audit("t3.action", "blocked", self.i18n.t("replies.t3_blocked_paused"))
+            return {"ok": False, "error": self.i18n.t("replies.t3_blocked_paused")}
 
         if action == "start":
             prompt = action_spec.get("arg", "").strip()
             if not prompt:
-                return {"ok": False, "error": "Empty T3 prompt."}
+                return {"ok": False, "error": self.i18n.t("replies.t3_start_prompt")}
             risk_cat, risk_reason = classify_action_risk(prompt)
             if risk_cat != "none":
                 created = self.orchestrator.create_task(prompt)
                 return {"ok": False, "queued_for_approval": True, "error": risk_reason, "task": created["task"]}
-            self.set_avatar_state("dispatching", mood="happy", subtitle="Prompting T3 Code...")
+            self.set_avatar_state("dispatching", mood="mischievous", animation="t3_hack")
             res = self.t3.start_thread(message=prompt, title=f"[CAPRI] {prompt[:48]}")
             self.store.record_audit("t3.start", "ok" if res.get("ok") else "failed", f"Prompted T3 Code: {prompt[:80]}")
+            self.kits.invoke_hook("on_t3_event", self._hook_context(), {"action": "start", "result": res})
             return res
 
         if action == "send":
             tid = action_spec.get("thread_id", "").strip()
             msg = action_spec.get("message", "").strip()
-            if not tid or not msg:
-                return {"ok": False, "error": "thread_id and message required."}
-            self.set_avatar_state("dispatching", mood="happy", subtitle="Messaging T3 Code thread...")
+            self.set_avatar_state("dispatching", mood="mischievous", animation="t3_hack")
             res = self.t3.send_message(tid, msg)
             self.store.record_audit("t3.send", "ok" if res.get("ok") else "failed", f"Messaged T3 thread {tid}")
             return res
@@ -203,181 +331,174 @@ class CapriCompanion:
 
     def _execute_parsed(self, parsed: Any, original_text: str) -> dict[str, Any]:
         kind = parsed.kind
+        user = self.cfg.get("user_name", "Maxi")
+        t = self.i18n.t
 
         if kind == "status":
-            policy = self.store.get_policy()
             tasks = self.store.list_tasks()
             pending_dec = self.store.list_decisions(status="pending")
-            t3_on = "connected" if self.t3.is_available() else "offline"
-            reply = (
-                f"CAPRI systems nominal. Brain is {self.cfg.get('llm_provider')} ({self.cfg.get('model')}), "
-                f"autonomy is {policy['autonomy_level']}{' (PAUSED)' if policy['global_paused'] else ''}, "
-                f"{len(tasks)} queued task(s), {len(pending_dec)} pending decision(s), T3 Code is {t3_on}."
-            )
-            return {"reply": reply, "mood": "relaxed", "state": "completed"}
+            t3_state = t("ui.t3_connected") if self.t3.is_available() else t("ui.t3_offline")
+            return {
+                "reply": t(
+                    "replies.status",
+                    user_name=user,
+                    provider=self.cfg.get("llm_provider"),
+                    model=self.cfg.get("model"),
+                    kits=len(self.kits.list_kits()),
+                    tasks=len(tasks),
+                    decisions=len(pending_dec),
+                    t3_state=t3_state,
+                ),
+                "mood": "relaxed",
+                "animation": "wave",
+                "state": "completed",
+            }
 
         if kind == "pause":
             self.store.update_policy({"global_paused": True})
-            self.store.record_audit("blackwall.pause", "paused", "User paused CAPRI via BLACKWALL.")
-            return {"reply": "BLACKWALL engaged. No T3 Code dispatches until you say resume.", "mood": "neutral", "state": "warning"}
+            self.store.record_audit("blackwall.pause", "paused", "Paused by user.")
+            return {"reply": t("replies.paused"), "mood": "neutral", "animation": "annoyed", "state": "warning"}
 
         if kind == "resume":
             self.store.update_policy({"global_paused": False})
-            self.store.record_audit("blackwall.resume", "active", "User resumed CAPRI.")
-            return {"reply": "BLACKWALL cleared. Ready to prompt T3 Code whenever you say.", "mood": "happy", "state": "completed"}
+            self.store.record_audit("blackwall.resume", "active", "Resumed by user.")
+            return {"reply": t("replies.resumed"), "mood": "happy", "animation": "happy_hop", "state": "completed"}
 
         if kind == "queue":
             tasks = self.store.list_tasks(limit=10)
             if not tasks:
-                return {"reply": "Your task queue is clear.", "mood": "relaxed", "state": "completed", "data": []}
-            lines = ", ".join(f"{t['title']} ({t['status']})" for t in tasks[:4])
-            return {"reply": f"You have {len(tasks)} task(s): {lines}.", "mood": "neutral", "state": "completed", "data": tasks}
+                return {"reply": t("replies.queue_empty"), "mood": "relaxed", "animation": "idle_sit", "state": "completed", "data": []}
+            summary = ", ".join(f"{tk['title']} ({tk['status']})" for tk in tasks[:4])
+            return {"reply": t("replies.queue_list", count=len(tasks), summary=summary), "mood": "neutral", "state": "completed", "data": tasks}
 
         if kind == "decisions":
             pending = self.store.list_decisions(status="pending")
             if not pending:
-                return {"reply": "No decisions are waiting on you right now.", "mood": "happy", "state": "completed", "data": []}
-            first = pending[0]
+                return {"reply": t("replies.decisions_empty"), "mood": "happy", "state": "completed", "data": []}
             return {
-                "reply": f"{len(pending)} decision(s) waiting. First: {first['question']}",
+                "reply": t("replies.decisions_pending", count=len(pending), user_name=user, question=pending[0]["question"]),
                 "mood": "thinking",
+                "animation": "thinking",
                 "state": "awaiting_input",
                 "data": pending,
             }
 
         if kind == "engrams":
-            engrams = self.store.list_engrams()
+            engrams = self.kits.list_engrams()
             enabled = [e["name"] for e in engrams if e.get("enabled", True)]
-            return {"reply": f"SOULKILLER has {len(enabled)} of {len(engrams)} Engrams active: {', '.join(enabled[:6])}.", "mood": "relaxed", "state": "completed", "data": engrams}
+            return {
+                "reply": t("replies.engrams_list", enabled=len(enabled), total=len(engrams), names=", ".join(enabled[:6])),
+                "mood": "mischievous",
+                "animation": "glitch_eyes",
+                "state": "completed",
+                "data": engrams,
+            }
 
         if kind == "remember":
             note = parsed.arg.strip()
             if not note:
-                return {"reply": "Tell me what you want saved in Mikoshi.", "mood": "thinking", "state": "awaiting_input"}
+                return {"reply": t("replies.remember_prompt"), "mood": "thinking", "state": "awaiting_input"}
             saved = self.store.upsert_memory(tier="user", key=note[:40], content=note, tags=["user-note"], source="user")
-            return {"reply": f"Locked into Mikoshi: {note}", "mood": "happy", "state": "completed", "data": saved}
+            return {"reply": t("replies.remember_saved", note=note), "mood": "happy", "animation": "happy_hop", "state": "completed", "data": saved}
 
         if kind == "memory":
             mems = self.store.list_memories(limit=50)
             relevant = select_relevant_memories(mems, parsed.arg or "", max_items=4) or mems[:4]
-            summary = "; ".join(f"{m['key']}: {m['content'][:60]}" for m in relevant[:3])
-            return {"reply": f"Mikoshi holds {len(mems)} memories. Highlights: {summary}.", "mood": "relaxed", "state": "completed", "data": relevant}
+            summary = "; ".join(f"{m['key']}: {m['content'][:55]}" for m in relevant[:3])
+            return {"reply": t("replies.memory_list", count=len(mems), summary=summary), "mood": "relaxed", "state": "completed", "data": relevant}
 
         if kind == "budget":
             policy = self.store.get_policy()
             tel = self.store.get_telemetry()
             return {
-                "reply": f"Daily tokens: {tel['daily_tokens_used']} of {policy['max_daily_tokens']}, max {policy['max_concurrent_tasks']} concurrent tasks.",
+                "reply": t("replies.budget", used=tel["daily_tokens_used"], limit=policy["max_daily_tokens"], concurrent=policy["max_concurrent_tasks"]),
                 "mood": "neutral",
                 "state": "completed",
             }
 
         if kind == "continue_ready":
-            self.set_avatar_state("dispatching", mood="happy", subtitle="Dispatching ready tasks to T3 Code...")
+            self.set_avatar_state("dispatching", mood="mischievous", animation="t3_hack")
             results = self.orchestrator.continue_ready_tasks()
             dispatched = sum(1 for r in results if r.get("dispatched"))
             return {
-                "reply": f"Dispatched {dispatched} ready task(s) to T3 Code.",
+                "reply": t("replies.continue_ready", dispatched=dispatched),
                 "mood": "happy" if dispatched else "neutral",
+                "animation": "t3_hack" if dispatched else "idle_sit",
                 "state": "executing" if dispatched else "completed",
                 "data": results,
             }
 
         if kind in ("task", "plan", "review", "focus", "ask"):
-            self.set_avatar_state("synthesizing", mood="thinking", subtitle="Running SOULKILLER...")
-            objective = parsed.arg or original_text
-            created = self.orchestrator.create_task(
-                objective,
-                ask_before_architecture=parsed.ask_before_architecture,
-            )
+            self.set_avatar_state("synthesizing", mood="thinking", animation="glitch_eyes")
+            created = self.orchestrator.create_task(parsed.arg or original_text, ask_before_architecture=parsed.ask_before_architecture)
             task = created["task"]
             decisions = created["decisions"]
             mode = task["synthesis"]["mode"]
             if decisions:
-                return {
-                    "reply": f"Synthesized in {mode} mode. Need one call before prompting T3 Code: {decisions[0]['question']}",
-                    "mood": "thinking",
-                    "state": "awaiting_input",
-                    "data": created,
-                }
+                return {"reply": t("replies.task_needs_decision", mode=mode, question=decisions[0]["question"]), "mood": "thinking", "animation": "thinking", "state": "awaiting_input", "data": created}
             if task["status"] == "EXECUTING":
-                return {
-                    "reply": f"Prompted T3 Code in {mode} mode — thread {task['t3_thread_id']} is live.",
-                    "mood": "happy",
-                    "state": "executing",
-                    "data": created,
-                }
+                return {"reply": t("replies.task_executing", mode=mode, thread_id=task["t3_thread_id"]), "mood": "happy", "animation": "t3_hack", "state": "executing", "data": created}
             if task["status"] == "BLOCKED":
-                return {
-                    "reply": f"BLACKWALL held {task['title']}: {task.get('last_error')}",
-                    "mood": "angry",
-                    "state": "warning",
-                    "data": created,
-                }
-            return {
-                "reply": f"Task queued in {mode} mode: {task['title']}. Say 'continue everything' or dispatch from Queue to send it to T3 Code.",
-                "mood": "happy",
-                "state": "completed",
-                "data": created,
-            }
+                return {"reply": t("replies.task_blocked", title=task["title"], reason=task.get("last_error")), "mood": "angry", "animation": "annoyed", "state": "warning", "data": created}
+            return {"reply": t("replies.task_queued", title=task["title"], mode=mode), "mood": "happy", "animation": "happy_hop", "state": "completed", "data": created}
 
-        # ── External T3 Code Commands ───────────────────────
         if kind == "t3_status":
             st = self.t3.status()
             if st.get("ok"):
-                return {"reply": f"T3 Code bridge is live via {st['binary']}.", "mood": "happy", "state": "completed", "data": st}
-            return {"reply": f"T3 Code isn't reachable right now: {st.get('summary')}", "mood": "sad", "state": "warning", "data": st}
+                return {"reply": t("replies.t3_live", binary=st["binary"]), "mood": "happy", "animation": "wave", "state": "completed", "data": st}
+            return {"reply": t("replies.t3_offline", reason=st.get("summary")), "mood": "sad", "state": "warning", "data": st}
 
         if kind == "t3_threads":
             res = self.t3.list_threads(project=parsed.arg or None, limit=8)
             if not res.get("ok"):
-                return {"reply": f"Couldn't read T3 Code threads: {res.get('error')}", "mood": "sad", "state": "error", "data": res}
+                return {"reply": t("replies.t3_error", error=res.get("error")), "mood": "sad", "state": "error", "data": res}
             threads = res.get("threads", [])
             if not threads:
-                return {"reply": "No T3 Code threads found for this project yet.", "mood": "relaxed", "state": "completed", "data": res}
-            running = [t for t in threads if t.get("status") in ("running", "starting", "queued")]
-            top = "; ".join(f"{t['title']} ({t['status']})" for t in threads[:3])
-            return {"reply": f"Found {res['count']} T3 Code threads ({len(running)} active). Latest: {top}.", "mood": "happy", "state": "completed", "data": res}
+                return {"reply": t("replies.t3_threads_empty"), "mood": "relaxed", "state": "completed", "data": res}
+            active = sum(1 for th in threads if th.get("status") in ("running", "starting", "queued"))
+            summary = "; ".join(f"{th['title']} ({th['status']})" for th in threads[:3])
+            return {"reply": t("replies.t3_threads_list", count=res["count"], active=active, summary=summary), "mood": "happy", "state": "completed", "data": res}
 
         if kind == "t3_show":
             res = self.t3.show_thread(parsed.target_id, messages=5)
             if not res.get("ok"):
-                return {"reply": f"Couldn't inspect thread: {res.get('error')}", "mood": "sad", "state": "error", "data": res}
-            return {"reply": f"Loaded T3 Code thread {parsed.target_id}.", "mood": "relaxed", "state": "completed", "data": res}
+                return {"reply": t("replies.t3_error", error=res.get("error")), "mood": "sad", "state": "error", "data": res}
+            return {"reply": t("replies.t3_thread_loaded", thread_id=parsed.target_id), "mood": "relaxed", "state": "completed", "data": res}
 
         if kind == "t3_start":
             if not parsed.arg:
-                return {"reply": "Tell me what you want me to prompt T3 Code with.", "mood": "thinking", "state": "awaiting_input"}
-            self.set_avatar_state("dispatching", mood="happy", subtitle="Prompting T3 Code...")
+                return {"reply": t("replies.t3_start_prompt"), "mood": "thinking", "state": "awaiting_input"}
+            self.set_avatar_state("dispatching", mood="mischievous", animation="t3_hack")
             res = self.t3.start_thread(message=parsed.arg, title=f"[CAPRI] {parsed.arg[:48]}")
             if not res.get("ok"):
-                return {"reply": f"Couldn't prompt T3 Code: {res.get('error')}", "mood": "sad", "state": "error", "data": res}
-            return {"reply": f"Prompted T3 Code — started thread {res.get('thread_id')}.", "mood": "happy", "state": "executing", "data": res}
+                return {"reply": t("replies.t3_error", error=res.get("error")), "mood": "sad", "state": "error", "data": res}
+            return {"reply": t("replies.t3_started", thread_id=res.get("thread_id")), "mood": "happy", "animation": "t3_hack", "state": "executing", "data": res}
 
         if kind == "t3_send":
             res = self.t3.send_message(parsed.target_id, parsed.arg)
             if not res.get("ok"):
-                return {"reply": f"Couldn't message thread: {res.get('error')}", "mood": "sad", "state": "error", "data": res}
-            return {"reply": f"Sent your follow-up to T3 Code thread {parsed.target_id}.", "mood": "happy", "state": "executing", "data": res}
+                return {"reply": t("replies.t3_error", error=res.get("error")), "mood": "sad", "state": "error", "data": res}
+            return {"reply": t("replies.t3_sent", thread_id=parsed.target_id), "mood": "happy", "animation": "t3_hack", "state": "executing", "data": res}
 
         if kind == "t3_workflows":
             res = self.t3.list_workflows()
             if not res.get("ok"):
-                return {"reply": f"Couldn't list T3 workflows: {res.get('error')}", "mood": "sad", "state": "error", "data": res}
-            return {"reply": f"T3 Code has {res.get('count', 0)} workflow run(s).", "mood": "relaxed", "state": "completed", "data": res}
+                return {"reply": t("replies.t3_error", error=res.get("error")), "mood": "sad", "state": "error", "data": res}
+            return {"reply": t("replies.t3_workflows", count=res.get("count", 0)), "mood": "relaxed", "state": "completed", "data": res}
 
-        # ── Conversational Brain (Claude Haiku CLI default — zero real actions except optional [t3:...]) ─
+        # Default: Conversational Capri via Claude Haiku CLI (strictly T3-only!)
         memories = select_relevant_memories(self.store.list_memories(), original_text, max_items=5)
         mem_ctx = format_memories_for_prompt(memories)
         history = [
             {"role": m["role"], "content": m["content"]}
             for m in self.store.list_messages(limit=int(self.cfg.get("history_limit", 20)))[:-1]
         ]
-        t3_note = "connected via external `t3` CLI" if self.t3.is_available() else "offline"
+        t3_note = t("ui.t3_connected") if self.t3.is_available() else t("ui.t3_offline")
         res = llm.generate_reply(
             user_text=original_text,
             cfg=self.cfg,
             history=history,
+            i18n=self.i18n,
             memory_context=mem_ctx,
             t3_summary=t3_note,
             t3_bridge=self.t3,
@@ -385,18 +506,23 @@ class CapriCompanion:
 
         t3_result = None
         state = "completed"
+        anim = res.get("animation")
         if res.get("t3_action"):
             t3_result = self._run_llm_t3_action(res["t3_action"])
             if t3_result.get("ok"):
                 state = "executing" if res["t3_action"].get("action") in ("start", "send") else "completed"
+                anim = "t3_hack"
             elif t3_result.get("queued_for_approval"):
                 state = "awaiting_input"
+                anim = "thinking"
             else:
                 state = "warning"
+                anim = "annoyed"
 
         return {
             "reply": res["text"],
             "mood": res["mood"],
+            "animation": anim,
             "state": state,
             "source": res["provider"],
             "data": {**res, "t3_result": t3_result},

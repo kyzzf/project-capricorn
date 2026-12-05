@@ -14,7 +14,7 @@ from capri.viewer import compute_lip_envelope
 
 def test_config_and_assets_exist():
     cfg = load_config()
-    assert cfg["name"] == "CAPRI"
+    assert cfg["name"] == "Capri"
     assert cfg["llm_provider"] == "claude_cli"
     assert cfg["model"] == "haiku"
     assert cfg["avatar_mode"] == "capri_3d"
@@ -65,7 +65,7 @@ def test_llm_graceful_local_fallback():
     res = llm.generate_reply(user_text="Hey CAPRI!", cfg=cfg, history=[])
     assert res["fallback"] is True
     assert res["mood"] == "happy"
-    assert "CAPRI" in res["text"]
+    assert "taskbar" in res["text"].lower() or "capri" in res["text"].lower()
 
 
 def test_system_tts_renders_real_wav_and_envelope(tmp_path: Path):

@@ -1,0 +1,102 @@
+# Application & runtime configuration for Project Capricorn (CAPRI).
+# Every tunable setting lives here—no magic constants hardcoded in source files.
+
+language: en               # Locale file in lang/<language>.yaml (e.g. en, sv)
+fallback_language: en
+
+paths:
+  db: data/capri.sqlite
+  engrams_dir: engrams
+  engrams_runtime_dir: engrams/.runtime
+  modules_dir: modules
+  modules_runtime_dir: modules/.runtime
+  lang_dir: lang
+  config_dir: config
+  character_files_dir: character_files
+
+# ── Brain (Claude Haiku via terminal CLI default — strictly T3-Code-only) ─
+brain:
+  provider: claude_cli     # claude_cli | ollama | openai_compat | t3 | deterministic
+  model: haiku
+  history_limit: 20
+  claude_cli:
+    binary: claude
+    timeout: 45
+    disable_tools: true    # Passes --tools "" so base chat can NEVER perform real local actions
+  ollama:
+    url: http://127.0.0.1:11434
+    timeout: 90
+  openai_compat:
+    base_url: http://127.0.0.1:1234/v1
+    api_key_env: CAPRI_LLM_API_KEY
+    timeout: 90
+
+# ── Ears (100% local free STT) ───────────────────────────────
+asr:
+  backend: local           # local | groq | none
+  sample_rate: 16000
+  whisper:
+    model: base.en
+    device: cpu
+    compute_type: int8
+    vad_silence_seconds: 1.2
+    vad_threshold: 0.018
+
+# ── Voice (100% local free TTS) ──────────────────────────────
+tts:
+  backend: kokoro          # kokoro | system | sovits | edge
+  fallback: system
+  kokoro:
+    model_path: models/kokoro/kokoro-v1.0.onnx
+    voices_path: models/kokoro/voices-v1.0.bin
+    model_url: https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
+    voices_url: https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
+    auto_download: true
+  system_tts:
+    macos_voice: Samantha
+    macos_rate: 205
+    windows_rate: 1
+    linux_voice: en+f3
+  edge:
+    voice: en-US-AnaNeural
+  sovits:
+    url: http://127.0.0.1:9880/tts
+    ref_audio_path: character_files/main_sample.wav
+    prompt_text: This is a sample voice for you to just get started with, you can replace this with your own voice samples, just make sure it doesn't have any long silences!
+    text_lang: en
+    prompt_lang: en
+
+# ── Viewer & Full-Screen Click-Through Desktop Overlay ───────
+viewer:
+  host: 127.0.0.1
+  port: 8080
+  default_stage: transparent
+  auto_open_browser: false
+  poll_interval_ms: 180
+  speech_fade_seconds: 5.5         # Auto-hide speech bubble this many seconds after speaking ends
+  hide_menu_until_head_click: true # Menu stays completely invisible until you click Capri's head
+
+overlay:
+  fullscreen_clickthrough: true    # Spans full usable screen; empty space clicks straight through!
+  hit_test_hz: 30                  # Cocoa/Win32 cursor hit-check frequency
+  always_on_top: true
+  transparent: true
+  frameless: true
+  join_all_spaces: true
+  native_audio: true               # Plays audio natively on PC speakers + frame-synced 30fps lip-sync
+  fallback_width: 420
+  fallback_height: 520
+
+# ── Modular Kits / Engrams Policy ────────────────────────────
+kits:
+  auto_unpack_on_start: true
+  default_scripts_enabled: false   # Per-kit BLACKWALL opt-in: user enables script execution per kit with zero limits once enabled!
+  allow_hot_reload: true
+
+# ── External T3 Code Bridge ──────────────────────────────────
+t3:
+  enabled: true
+  binary: t3
+  default_project: /Users/Black/Agent/c
+  base_dir: ""
+  timeout: 45

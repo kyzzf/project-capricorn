@@ -14,13 +14,16 @@ build/
 .env.*
 !.env.example
 
-# Runtime data, downloaded models, and generated audio clips
+# Runtime data, downloaded models, unpacked kit runtimes, and generated audio clips
 data/
 models/
+engrams/.runtime/
+modules/.runtime/
 chat_history.json
 client/audio/*.wav
 client/audio/*.mp3
 client/audio/*.ogg
+character_files/references/
 
 # OS junk
 .DS_Store

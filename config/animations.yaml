@@ -1,0 +1,45 @@
+# Data-driven animation parameters for 3D full-body Capri.
+# Tweaking these values changes entrance, pacing, sitting, grabbing, lip-sync, and reaction timing live.
+
+entrance:
+  enabled: true
+  from_side: right                # Walks onto the screen from the right edge on startup
+  target_x_ratio: 0.84            # Resting X position across the screen (0.0 left .. 1.0 right)
+  walk_speed_px_per_sec: 260
+  stride_frequency: 7.4
+  settle_into_sit: true           # Hops/settles smoothly onto the taskbar edge after walking in
+
+idle:
+  sit_leg_swing_speed: 1.85
+  sit_leg_swing_amp: 0.22
+  breathe_speed: 2.1
+  breathe_amp: 0.025
+  hair_float_speed: 1.5
+  hair_float_amp: 0.045
+  shard_orbit_speed: 1.35
+  blink_min_seconds: 2.2
+  blink_max_seconds: 5.4
+  random_fidget_interval_sec: 11.0
+  sleepy_after_idle_sec: 240.0
+  autonomous_stroll: false        # Set true if you want Capri to randomly walk along the taskbar while idle
+
+grab_drag:
+  pendulum_damping: 0.88
+  pendulum_stiffness: 18.0
+  dangle_kick_speed: 9.5
+  dangle_kick_amp: 0.42
+  gravity_px_per_sec2: 1900.0     # Smooth drop & crouched spring landing when released above taskbar
+  landing_bounce_sec: 0.45
+
+reactions:
+  head_click_sec: 0.55
+  poke_react_sec: 0.85
+  happy_hop_sec: 1.1
+  t3_hack_burst_sec: 1.8
+  multi_eye_glitch_sec: 1.2
+
+lipsync:
+  fps: 30
+  smoothing: 0.48
+  jaw_open_gain: 1.45
+  fang_grin_threshold: 0.34       # Above this loudness, zigzag opens into Capri's wide white fang grin

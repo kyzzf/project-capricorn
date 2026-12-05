@@ -3,198 +3,84 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CAPRI</title>
+  <title>Capri</title>
   <link rel="icon" href="data:,">
   <style>
     :root {
-      --panel: rgba(9, 10, 16, 0.90);
-      --panel-solid: #0a0b12;
-      --border: rgba(25, 255, 94, 0.35);
-      --text: #f3f7ff;
-      --muted: #98a8bd;
+      --panel: rgba(9, 8, 16, 0.92);
+      --panel-solid: #0a0912;
+      --border: rgba(25, 255, 94, 0.42);
+      --text: #f6f8ff;
+      --muted: #a1abc4;
       --green: #19ff5e;
-      --cyan: #14b8ff;
-      --crimson: #ff004c;
-      --warn: #fbbf24;
-      --radius: 14px;
+      --pink: #ff0d57;
+      --purple: #8020ff;
+      --cyan: #149dff;
       --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
       --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     }
     * { box-sizing: border-box; }
     html, body {
-      margin: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      font-family: var(--font);
-      color: var(--text);
-      background: transparent;
+      margin: 0; width: 100%; height: 100%;
+      overflow: hidden; background: transparent;
+      font-family: var(--font); color: var(--text);
       user-select: none;
     }
-    body.stage-cyber { background: radial-gradient(circle at 50% 42%, #ff004c 0%, #7a002c 52%, #090910 100%); }
-    body.stage-light { background: #ffffff; color: #161822; }
-    body.stage-transparent { background: transparent !important; }
-    body.stage-chroma { background: #00ff00 !important; }
+    body.stage-showcase {
+      background: radial-gradient(circle at 50% 45%, #23061d 0%, #0b0714 75%);
+    }
+    #stage-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 
-    #canvas-wrap {
+    /* Spoken text ONLY — follows Capri's head, auto-fades cleanly after she finishes speaking! */
+    #speech-bubble {
       position: fixed;
-      inset: 0;
-      cursor: grab;
-    }
-    #canvas-wrap:active { cursor: grabbing; }
-    canvas { display: block; width: 100%; height: 100%; }
-
-    /* Browser-only audio unlock (never shown in native desktop --overlay mode) */
-    #start-gate {
-      position: fixed; inset: 0; z-index: 60;
-      display: none; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
-      background: rgba(6, 7, 12, 0.72); backdrop-filter: blur(8px); cursor: pointer;
-    }
-    #start-gate.visible { display: flex; }
-    #start-gate .badge {
-      padding: 10px 22px; border-radius: 999px;
-      background: rgba(25, 255, 94, 0.14); border: 1px solid var(--green);
-      color: #fff; font-size: 14px; font-weight: 700; letter-spacing: 0.05em;
-      box-shadow: 0 0 24px rgba(25, 255, 94, 0.28);
-    }
-
-    /* Minimal floating speech bubble above CAPRI (only visible when speaking or active) */
-    #bubble {
-      position: fixed;
-      top: 10px;
-      left: 50%;
-      transform: translateX(-50%) translateY(6px);
-      width: min(312px, calc(100vw - 20px));
-      z-index: 25;
-      padding: 9px 13px;
-      border-radius: 12px;
+      z-index: 30;
+      max-width: 310px;
+      padding: 9px 14px;
+      border-radius: 13px;
       background: var(--panel);
       border: 1px solid var(--border);
-      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.48), 0 0 14px rgba(25, 255, 94, 0.12);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52), 0 0 16px rgba(25, 255, 94, 0.14);
       color: var(--text);
-      font-size: 12.5px;
-      line-height: 1.4;
+      font-size: 13px;
+      line-height: 1.42;
       text-align: center;
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.22s ease, transform 0.22s ease;
-      user-select: text;
+      transform: translate(-50%, -100%) translateY(6px);
+      transition: opacity 0.28s ease, transform 0.28s ease;
     }
-    #bubble.visible {
+    #speech-bubble.visible {
       opacity: 1;
-      transform: translateX(-50%) translateY(0);
-      pointer-events: auto;
-    }
-    #bubble .b-meta {
-      display: flex; align-items: center; justify-content: center; gap: 6px;
-      font-size: 10px; font-family: var(--mono); color: var(--green); margin-bottom: 3px;
-      letter-spacing: 0.06em; text-transform: uppercase;
-    }
-    .state-dot {
-      width: 7px; height: 7px; border-radius: 50%; background: var(--green);
-      box-shadow: 0 0 8px var(--green);
-    }
-    .state-dot.listening { background: var(--crimson); box-shadow: 0 0 10px var(--crimson); animation: pulse 0.8s infinite; }
-    .state-dot.thinking, .state-dot.synthesizing { background: var(--warn); box-shadow: 0 0 8px var(--warn); animation: pulse 0.9s infinite; }
-    .state-dot.executing, .state-dot.dispatching { background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
-    .state-dot.error { background: var(--crimson); }
-    @keyframes pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.4); opacity: 0.5; } }
-
-    /* Compact taskbar hover controls (stay completely hidden when idle on taskbar!) */
-    #pet-controls {
-      position: fixed;
-      left: 50%;
-      bottom: 8px;
-      transform: translateX(-50%);
-      z-index: 30;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 6px;
-      width: min(320px, calc(100vw - 14px));
-      opacity: 0;
-      transition: opacity 0.2s ease;
-      pointer-events: none;
-    }
-    body:hover #pet-controls,
-    #pet-controls.pinned,
-    #pet-controls.recording {
-      opacity: 1;
-      pointer-events: auto;
-    }
-    .mini-bar {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 5px 8px;
-      border-radius: 999px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      backdrop-filter: blur(12px);
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
-    }
-    .mini-btn {
-      height: 28px;
-      padding: 0 9px;
-      border-radius: 999px;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      background: rgba(255, 255, 255, 0.05);
-      color: var(--text);
-      font-size: 11.5px;
-      font-weight: 600;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-    }
-    .mini-btn:hover { border-color: var(--green); color: var(--green); }
-    .mini-btn.rec {
-      border-color: var(--crimson);
-      background: rgba(255, 0, 76, 0.30);
-      color: #fff;
-      animation: pulse 0.8s infinite;
-    }
-    .mini-btn.danger:hover { border-color: var(--crimson); color: var(--crimson); }
-
-    #quick-chat {
-      display: none;
-      width: 100%;
-      gap: 5px;
-      padding: 6px;
-      border-radius: 12px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      backdrop-filter: blur(14px);
-    }
-    #quick-chat.open { display: flex; }
-    #chat-input {
-      flex: 1; min-width: 0; height: 32px; padding: 0 10px;
-      border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.14);
-      background: rgba(0, 0, 0, 0.55); color: #fff; font-size: 12.5px; outline: none;
-    }
-    #chat-input:focus { border-color: var(--green); }
-    #send-btn {
-      height: 32px; padding: 0 12px; border-radius: 8px; border: 0;
-      background: var(--green); color: #041208; font-weight: 800; font-size: 12px; cursor: pointer;
+      transform: translate(-50%, -100%) translateY(0);
     }
 
-    /* Slide-over Relic Console Drawer (auto-expands native desktop window when opened) */
+    /* Hidden Menu / Console — completely invisible until Capri's head is clicked! */
     #drawer {
-      position: fixed; inset: 8px; z-index: 45;
-      display: none; flex-direction: column;
-      background: var(--panel-solid); border: 1px solid var(--border);
-      border-radius: 16px; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.78);
-      overflow: hidden; user-select: text;
+      position: fixed;
+      right: 22px;
+      bottom: 22px;
+      width: min(460px, calc(100vw - 36px));
+      height: min(650px, calc(100vh - 44px));
+      z-index: 50;
+      display: none;
+      flex-direction: column;
+      background: var(--panel-solid);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      box-shadow: 0 22px 60px rgba(0, 0, 0, 0.78), 0 0 24px rgba(128, 32, 255, 0.22);
+      overflow: hidden;
+      user-select: text;
     }
     #drawer.open { display: flex; }
     .drawer-head {
       display: flex; align-items: center; justify-content: space-between;
-      padding: 10px 13px; border-bottom: 1px solid rgba(25, 255, 94, 0.22);
-      background: rgba(25, 255, 94, 0.05);
+      padding: 10px 14px; border-bottom: 1px solid rgba(25, 255, 94, 0.24);
+      background: rgba(25, 255, 94, 0.06);
     }
-    .drawer-title { font-size: 12px; font-weight: 800; letter-spacing: 0.08em; color: var(--green); font-family: var(--mono); }
+    .drawer-title { font-size: 11.5px; font-weight: 800; letter-spacing: 0.08em; color: var(--green); font-family: var(--mono); }
     .tabs {
-      display: flex; flex-wrap: wrap; gap: 4px; padding: 7px 9px;
+      display: flex; flex-wrap: wrap; gap: 4px; padding: 7px 10px;
       border-bottom: 1px solid rgba(255, 255, 255, 0.08); background: rgba(0, 0, 0, 0.35);
     }
     .tab-btn {
@@ -203,28 +89,28 @@
     }
     .tab-btn.active { background: rgba(25, 255, 94, 0.14); border-color: var(--border); color: #fff; }
     .drawer-body { flex: 1; overflow-y: auto; padding: 11px 13px; font-size: 12px; }
-
     .card {
       padding: 9px 11px; border-radius: 10px; margin-bottom: 9px;
-      background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.09);
     }
     .card h4 { margin: 0 0 5px; font-size: 12px; color: #fff; }
     .meta { font-size: 10.5px; color: var(--muted); font-family: var(--mono); }
     .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
     .btn-sm {
-      padding: 4px 9px; border-radius: 7px; border: 1px solid var(--border);
+      padding: 5px 9px; border-radius: 7px; border: 1px solid var(--border);
       background: rgba(25, 255, 94, 0.12); color: #fff; font-size: 11px; cursor: pointer;
     }
-    .btn-sm.danger { background: rgba(255, 0, 76, 0.18); border-color: rgba(255, 0, 76, 0.55); }
+    .btn-sm:hover { background: rgba(25, 255, 94, 0.24); }
+    .btn-sm.danger { background: rgba(255, 13, 87, 0.18); border-color: rgba(255, 13, 87, 0.55); }
     .field {
       width: 100%; padding: 6px 9px; border-radius: 7px; margin-top: 5px;
       border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(0, 0, 0, 0.45);
       color: #fff; font-size: 12px; font-family: var(--font);
     }
-    textarea.field { min-height: 58px; resize: vertical; }
+    textarea.field { min-height: 60px; resize: vertical; }
     .msg { padding: 7px 9px; border-radius: 8px; margin-bottom: 6px; line-height: 1.4; }
-    .msg.user { background: rgba(20, 184, 255, 0.15); border: 1px solid rgba(20, 184, 255, 0.3); }
-    .msg.assistant { background: rgba(25, 255, 94, 0.10); border: 1px solid rgba(25, 255, 94, 0.25); }
+    .msg.user { background: rgba(20, 157, 255, 0.16); border: 1px solid rgba(20, 157, 255, 0.34); }
+    .msg.assistant { background: rgba(25, 255, 94, 0.10); border: 1px solid rgba(25, 255, 94, 0.26); }
     .status-tag {
       display: inline-block; padding: 2px 6px; border-radius: 5px; font-size: 10px;
       font-family: var(--mono); background: rgba(255, 255, 255, 0.08); color: var(--green);
@@ -240,45 +126,16 @@
     }
   </script>
 </head>
-<body class="stage-transparent">
-  <div id="canvas-wrap"></div>
-
-  <div id="start-gate">
-    <div class="badge">Click to wake CAPRI</div>
-  </div>
-
-  <div id="bubble">
-    <div class="b-meta"><span class="state-dot" id="state-dot"></span><span id="state-label">CAPRI</span></div>
-    <div id="bubble-text"></div>
-  </div>
-
-  <div id="pet-controls">
-    <div id="quick-chat">
-      <input id="chat-input" type="text" placeholder="Talk to CAPRI or prompt T3 Code..." autocomplete="off">
-      <button id="send-btn">Send</button>
-    </div>
-    <div class="mini-bar">
-      <button class="mini-btn" id="mic-btn" title="Voice push-to-talk (local Faster-Whisper)">🎙️ Talk</button>
-      <button class="mini-btn" id="chat-toggle" title="Type to CAPRI">💬</button>
-      <button class="mini-btn" id="drawer-btn" title="Relic Console & T3 Code (Cmd/Ctrl+Shift+K)">⚡ T3</button>
-      <button class="mini-btn" id="stage-btn" title="Cycle background">◐</button>
-      <button class="mini-btn danger" id="quit-btn" title="Close CAPRI" style="display:none">✕</button>
-    </div>
-  </div>
+<body>
+  <canvas id="stage-canvas"></canvas>
+  <div id="speech-bubble"></div>
 
   <aside id="drawer">
     <div class="drawer-head">
-      <span class="drawer-title">CAPRI // CLAUDE HAIKU + T3 BRIDGE</span>
-      <button class="mini-btn" id="close-drawer">✕</button>
+      <span class="drawer-title" id="drawer-title">CAPRI</span>
+      <button class="btn-sm danger" id="close-drawer">✕</button>
     </div>
-    <div class="tabs" id="drawer-tabs">
-      <button class="tab-btn active" data-tab="companion">Chat</button>
-      <button class="tab-btn" data-tab="t3">T3 Code</button>
-      <button class="tab-btn" data-tab="queue">Queue</button>
-      <button class="tab-btn" data-tab="mikoshi">Mikoshi</button>
-      <button class="tab-btn" data-tab="engrams">Engrams</button>
-      <button class="tab-btn" data-tab="blackwall">Blackwall</button>
-    </div>
+    <div class="tabs" id="drawer-tabs"></div>
     <div class="drawer-body" id="drawer-body"></div>
   </aside>
 
@@ -286,860 +143,415 @@
 
   <script type="module">
     import * as THREE from 'three';
-    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-    import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+    import { createCapriRig } from './capri_rig.js';
+    import { createConsoleController } from './console.js';
 
     const params = new URLSearchParams(location.search);
-    const isOverlay = params.get('overlay') === '1';
-    const STAGES = ['transparent', 'cyber', 'light', 'chroma'];
-    let stageIndex = isOverlay ? 0 : 1;
-    let voiceEnabled = true;
-    let activeTab = 'companion';
-    let lastState = null;
-    let currentMood = 'relaxed';
-    let currentBehavioralState = 'dormant';
-    let pointerX = 0, pointerY = 0;
-    let bubbleTimer = null;
+    const showcase = params.get('showcase'); // stand | sit | closeup | walk | grab | t3_hack
+    if (showcase) document.body.classList.add('stage-showcase');
 
-    // Synced envelope lip-sync state (used for instant native speaker playback in desktop overlay!)
-    let activeEnvelope = null;
-    let envelopeStartMs = 0;
-    let envelopeFps = 30;
+    // ── Load Initial Data-Driven State from Python ────────────
+    let appState = null;
+    try { appState = await (await fetch('/api/state')).json(); } catch {}
+    const animCfg = appState?.animations || {};
+    const appearance = appState?.appearance || {};
 
-    if (isOverlay) {
-      document.getElementById('quit-btn').style.display = 'inline-flex';
-    }
-
-    function applyStage(name) {
-      document.body.classList.remove('stage-transparent', 'stage-cyber', 'stage-light', 'stage-chroma');
-      document.body.classList.add(`stage-${name}`);
-    }
-    applyStage(STAGES[stageIndex]);
-
-    // ── Three.js Transparent Renderer ─────────────────────────
-    const wrap = document.getElementById('canvas-wrap');
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    // ── Full-Screen Transparent Orthographic 3D Stage ─────────
+    // Orthographic camera maps 1:1 cleanly to screen pixels while keeping true 3D depth/rotation/parallax!
+    const canvas = document.getElementById('stage-canvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: Boolean(showcase) });
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.setSize(innerWidth, innerHeight);
     renderer.setClearColor(0x000000, 0);
-    wrap.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(32, innerWidth / innerHeight, 0.1, 30);
-    camera.position.set(0.05, 0.18, 4.15);
+    const camera = new THREE.OrthographicCamera(0, innerWidth, innerHeight, 0, -200, 200);
+    camera.position.set(0, 0, 100);
 
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0.05, 0.05, 0);
-    controls.enablePan = false;
-    controls.minDistance = 2.0;
-    controls.maxDistance = 7.0;
-    controls.enableDamping = true;
-    controls.dampingFactor = 0.08;
+    // Height of full-body Capri on screen (~380px tall on 1440p, crisp full body from stiletto tips to top of pink hair!)
+    const WORLD_HEIGHT = 5.95;
+    let capriPixelHeight = showcase ? Math.min(innerHeight * 0.90, 640) : Math.min(390, Math.max(280, innerHeight * 0.30));
+    let pxPerUnit = capriPixelHeight / WORLD_HEIGHT;
 
-    const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
-    keyLight.position.set(1.5, 2.2, 3.0);
-    scene.add(keyLight);
+    const rig = createCapriRig(appearance, animCfg);
+    rig.root.scale.setScalar(pxPerUnit);
+    scene.add(rig.root);
 
-    const rimCrimson = new THREE.DirectionalLight(0xff004c, 2.4);
-    rimCrimson.position.set(-2.2, 1.5, -1.8);
-    scene.add(rimCrimson);
+    // ── Avatar Screen Position, Walk-In Entrance & Gravity Drop Physics ─
+    const targetRatio = animCfg.entrance?.target_x_ratio ?? 0.84;
+    let capriX = showcase ? innerWidth * 0.5 : (animCfg.entrance?.enabled !== false ? innerWidth + 130 : innerWidth * targetRatio);
+    let capriY = showcase ? (innerHeight - capriPixelHeight) * 0.5 : 8; // 8px above bottom taskbar edge (Y=0 is bottom in Ortho!)
+    let targetX = innerWidth * targetRatio;
+    let walkingIn = !showcase && (animCfg.entrance?.enabled !== false);
+    let vy = 0;
+    let falling = false;
+    let dragging = false;
+    let dragOffsetX = 0;
+    let dragOffsetY = 0;
+    let lastDragClientX = 0;
 
-    const rimGreen = new THREE.DirectionalLight(0x19ff5e, 1.2);
-    rimGreen.position.set(2.0, -0.4, -1.5);
-    scene.add(rimGreen);
-
-    scene.add(new THREE.AmbientLight(0x8898b8, 0.7));
+    if (showcase) {
+      if (showcase === 'stand') rig.setAnimation('idle_stand', true);
+      else if (showcase === 'sit') rig.setAnimation('idle_sit', true);
+      else if (showcase === 'walk') rig.setAnimation('walk_in', true);
+      else if (showcase === 'grab') rig.startGrab('right_hand');
+      else if (showcase === 't3_hack') rig.setAnimation('t3_hack', true);
+      else if (showcase === 'closeup' || showcase === 'wink') {
+        capriPixelHeight = innerHeight * 1.95;
+        pxPerUnit = capriPixelHeight / WORLD_HEIGHT;
+        rig.root.scale.setScalar(pxPerUnit);
+        capriY = -capriPixelHeight * 0.44;
+        rig.setAnimation('idle_stand', true);
+      }
+    } else if (walkingIn) {
+      rig.setAnimation('walk_in');
+    } else {
+      rig.setAnimation('idle_sit');
+    }
 
     addEventListener('resize', () => {
-      camera.aspect = innerWidth / innerHeight;
+      camera.right = innerWidth;
+      camera.top = innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(innerWidth, innerHeight);
+      if (!showcase) {
+        capriPixelHeight = Math.min(390, Math.max(280, innerHeight * 0.30));
+        pxPerUnit = capriPixelHeight / WORLD_HEIGHT;
+        rig.root.scale.setScalar(pxPerUnit);
+        targetX = innerWidth * targetRatio;
+        capriX = Math.min(capriX, innerWidth - 90);
+      }
     });
+
+    // ── Speech Bubble (ONLY visible when Capri speaks, auto-fades after timeout!) ─
+    const bubbleEl = document.getElementById('speech-bubble');
+    let bubbleHideAt = 0;
+
+    function showSpeech(text, extraDurationSec = 0) {
+      if (!text) return;
+      const fadeSec = appState?.config_summary?.speech_fade_seconds ?? appState?.viewer?.speech_fade_seconds ?? 5.5;
+      bubbleEl.textContent = text;
+      bubbleEl.classList.add('visible');
+      bubbleHideAt = performance.now() + (extraDurationSec + fadeSec) * 1000;
+    }
+
+    function positionSpeechBubble() {
+      const topScreenY = innerHeight - (capriY + capriPixelHeight * 0.96);
+      const clampedX = Math.max(165, Math.min(innerWidth - 165, capriX));
+      const clampedY = Math.max(66, topScreenY);
+      bubbleEl.style.left = `${clampedX}px`;
+      bubbleEl.style.top = `${clampedY}px`;
+    }
+
+    // ── Hidden Head-Click Menu / Console ──────────────────────
+    const drawerEl = document.getElementById('drawer');
+    let drawerOpen = false;
+    function setDrawerOpen(open) {
+      drawerOpen = open;
+      drawerEl.classList.toggle('open', open);
+      if (open) refreshState();
+      pushHitRects();
+    }
+
+    async function refreshState() {
+      try {
+        appState = await (await fetch('/api/state')).json();
+        if (drawerOpen) consoleUI.render();
+      } catch {}
+    }
+
+    async function sendChat(text) {
+      showSpeech(consoleUI.tr('ui.thinking'), 20);
+      rig.setAnimation('thinking');
+      const res = await (await fetch('/api/chat', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, speak: true }),
+      })).json();
+      if (res.reply) showSpeech(res.reply, res.audio?.duration || 2);
+      if (res.animation) rig.setAnimation(res.animation);
+      await refreshState();
+    }
+
+    const consoleUI = createConsoleController({
+      drawerEl,
+      tabsEl: document.getElementById('drawer-tabs'),
+      bodyEl: document.getElementById('drawer-body'),
+      titleEl: document.getElementById('drawer-title'),
+      closeBtnEl: document.getElementById('close-drawer'),
+      getState: () => appState,
+      refreshState,
+      sendChat,
+      onToggleDrawer: setDrawerOpen,
+      onTriggerAnim: (anim) => {
+        if (anim === 'walk_in') {
+          capriX = innerWidth + 130;
+          capriY = 8;
+          walkingIn = true;
+          rig.setAnimation('walk_in');
+        } else if (anim === 'toggle_sit') {
+          rig.setAnimation(rig.getAnimation() === 'idle_sit' ? 'idle_stand' : 'idle_sit');
+        } else {
+          rig.setAnimation(anim);
+        }
+      },
+    });
+
+    // Keyboard shortcut backup (Cmd/Ctrl+Shift+K)
+    addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setDrawerOpen(!drawerOpen);
+      } else if (e.key === 'Escape' && drawerOpen) {
+        setDrawerOpen(false);
+      }
+    });
+
+    // ── Raycasting: Head Click -> Menu | Hand/Arm Grab -> Drag & Drop | Torso -> Poke ─
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    let pointerNormX = 0, pointerNormY = 0;
+
+    function hitPartAt(clientX, clientY) {
+      pointerNdc.x = (clientX / innerWidth) * 2 - 1;
+      pointerNdc.y = -(clientY / innerHeight) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObject(rig.root, true);
+      for (const hit of hits) {
+        let obj = hit.object;
+        while (obj) {
+          if (obj.userData?.hitPart) return obj.userData.hitPart;
+          obj = obj.parent;
+        }
+      }
+      return null;
+    }
+
+    canvas.addEventListener('pointerdown', async (e) => {
+      if (showcase) return;
+      const part = hitPartAt(e.clientX, e.clientY);
+      if (!part) return;
+
+      // 1. Grabbing her hands or arms picks her up and drags her anywhere across the screen!
+      if (part === 'left_hand' || part === 'right_hand' || part === 'left_arm' || part === 'right_arm') {
+        dragging = true;
+        walkingIn = false;
+        falling = false;
+        vy = 0;
+        const worldY = innerHeight - e.clientY;
+        dragOffsetX = capriX - e.clientX;
+        dragOffsetY = capriY - worldY;
+        lastDragClientX = e.clientX;
+        rig.startGrab(part);
+        canvas.setPointerCapture(e.pointerId);
+        pushHitRects();
+        const react = await (await fetch('/api/interact', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ part: 'grabbed', speak: false }),
+        })).json().catch(() => null);
+        if (react?.reply) showSpeech(react.reply, 1.5);
+        return;
+      }
+
+      // 2. Clicking her head opens/closes the hidden menu!
+      if (part === 'head') {
+        rig.setAnimation('head_click');
+        setDrawerOpen(!drawerOpen);
+        const react = await (await fetch('/api/interact', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ part: 'head_click', speak: false }),
+        })).json().catch(() => null);
+        if (react?.reply && drawerOpen) showSpeech(react.reply, 1.2);
+        return;
+      }
+
+      // 3. Poking torso/body gives a cheeky reaction
+      rig.setAnimation('poke_torso');
+      const react = await (await fetch('/api/interact', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ part: 'poked', speak: false }),
+      })).json().catch(() => null);
+      if (react?.reply) showSpeech(react.reply, 1.5);
+    });
+
     addEventListener('pointermove', (e) => {
-      pointerX = (e.clientX / innerWidth) * 2 - 1;
-      pointerY = -(e.clientY / innerHeight) * 2 + 1;
+      pointerNormX = (e.clientX - capriX) / Math.max(220, innerWidth * 0.35);
+      pointerNormY = (innerHeight - e.clientY - (capriY + capriPixelHeight * 0.65)) / Math.max(220, innerHeight * 0.35);
+      if (dragging) {
+        const vx = (e.clientX - lastDragClientX) * 60;
+        lastDragClientX = e.clientX;
+        rig.setDragVelocity(vx);
+        capriX = Math.max(70, Math.min(innerWidth - 70, e.clientX + dragOffsetX));
+        const worldY = innerHeight - e.clientY;
+        capriY = Math.max(8, Math.min(innerHeight - capriPixelHeight * 0.6, worldY + dragOffsetY));
+      } else if (!showcase) {
+        const hoverPart = hitPartAt(e.clientX, e.clientY);
+        canvas.style.cursor = hoverPart
+          ? (hoverPart.includes('hand') || hoverPart.includes('arm') ? 'grab' : 'pointer')
+          : 'default';
+      }
     });
 
-    // ── Helper: Extruded 3D Polygon from 2D points ────────────
-    function makePoly(points, depth, material, z = 0) {
-      const shape = new THREE.Shape();
-      points.forEach(([x, y], i) => (i === 0 ? shape.moveTo(x, y) : shape.lineTo(x, y)));
-      shape.closePath();
-      const geo = new THREE.ExtrudeGeometry(shape, {
-        depth,
-        bevelEnabled: true,
-        bevelThickness: 0.015,
-        bevelSize: 0.012,
-        bevelSegments: 2,
-      });
-      geo.translate(0, 0, -depth / 2);
-      const mesh = new THREE.Mesh(geo, material);
-      mesh.position.z = z;
-      return mesh;
+    addEventListener('pointerup', async () => {
+      if (!dragging) return;
+      dragging = false;
+      pushHitRects();
+      if (capriY > 14) {
+        falling = true;
+        vy = 0;
+      } else {
+        rig.endGrab();
+      }
+      const react = await (await fetch('/api/interact', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ part: 'dropped', speak: false }),
+      })).json().catch(() => null);
+      if (react?.reply) showSpeech(react.reply, 1.2);
+    });
+
+    // ── Report Live Projected Hit-Zones to macOS Click-Through Overlay ─
+    const box3 = new THREE.Box3();
+    let lastRectPush = 0;
+    function pushHitRects(force = false) {
+      if (!window.pywebview?.api?.set_hit_rects) return;
+      const now = performance.now();
+      if (!force && now - lastRectPush < 80) return;
+      lastRectPush = now;
+
+      rig.root.updateMatrixWorld(true);
+      box3.setFromObject(rig.root);
+      const pad = 12;
+      const x1 = Math.max(0, box3.min.x - pad);
+      const x2 = Math.min(innerWidth, box3.max.x + pad);
+      // Convert Ortho bottom-left Y -> top-left DOM Y
+      const yTop = Math.max(0, innerHeight - box3.max.y - pad);
+      const yBot = Math.min(innerHeight, innerHeight - box3.min.y + pad);
+      const rects = [{ x: x1, y: yTop, w: Math.max(0, x2 - x1), h: Math.max(0, yBot - yTop) }];
+
+      if (drawerOpen) {
+        const dr = drawerEl.getBoundingClientRect();
+        rects.push({ x: dr.left, y: dr.top, w: dr.width, h: dr.height });
+      }
+      window.pywebview.api.set_hit_rects(rects, dragging);
     }
 
-    // ── Build Bespoke 3D CAPRI Construct (from capri_reference.jpg) ─
-    function buildCapri3D() {
-      const root = new THREE.Group();
-      root.position.set(-0.08, -0.32, 0);
-
-      const matBlack = new THREE.MeshStandardMaterial({ color: 0x07070c, roughness: 0.42, metalness: 0.25 });
-      const matSlate = new THREE.MeshStandardMaterial({ color: 0x161724, roughness: 0.5, metalness: 0.2 });
-      const matGreen = new THREE.MeshBasicMaterial({ color: 0x19ff5e });
-      const matCyan = new THREE.MeshBasicMaterial({ color: 0x12b8ff });
-      const matWhite = new THREE.MeshBasicMaterial({ color: 0xffffff });
-      const matCrimson = new THREE.MeshBasicMaterial({ color: 0xff004c });
-
-      // ── 1. Torso & Taskbar-Perched Angular Arms ─────────────
-      const bodyGroup = new THREE.Group();
-      root.add(bodyGroup);
-
-      // Lean angular neck + chest silhouette
-      bodyGroup.add(makePoly([
-        [-0.22, -0.34], [0.20, -0.38], [0.34, -0.82],
-        [0.16, -1.32], [-0.28, -1.28], [-0.42, -0.78],
-      ], 0.26, matBlack, -0.02));
-
-      // Iconic neon-green jagged left-chest arrow shard
-      bodyGroup.add(makePoly([
-        [-0.44, -0.78], [-0.26, -0.44], [-0.14, -0.60],
-        [-0.22, -0.96], [-0.48, -0.92],
-      ], 0.06, matGreen, 0.13));
-
-      // Secondary vertical neon-green lapel shard
-      bodyGroup.add(makePoly([
-        [-0.14, -0.68], [-0.04, -0.64], [-0.08, -0.98], [-0.17, -0.94],
-      ], 0.05, matGreen, 0.13));
-
-      // Three glowing crimson-red cyber rib bars on center chest
-      for (let i = 0; i < 3; i++) {
-        const y = -0.68 - i * 0.105;
-        bodyGroup.add(makePoly([
-          [0.01, y], [0.22 - i * 0.02, y + 0.02], [0.20 - i * 0.02, y - 0.035], [0.00, y - 0.05],
-        ], 0.04, matCrimson, 0.13));
-      }
-
-      // Left jagged collar guard plate
-      bodyGroup.add(makePoly([
-        [-0.78, -0.62], [-0.42, -0.22], [-0.20, -0.52], [-0.60, -0.86],
-      ], 0.14, matSlate, -0.06));
-
-      // Spider-sharp angular arms perched on the bottom edge (taskbar!)
-      const leftArm = new THREE.Group();
-      leftArm.position.set(-0.36, -0.62, 0.02);
-      leftArm.add(makePoly([
-        [0.0, 0.05], [-0.52, -0.14], [-0.82, -0.66], [-0.66, -0.72], [-0.40, -0.28], [-0.02, -0.12],
-      ], 0.12, matBlack, 0));
-      bodyGroup.add(leftArm);
-
-      const rightArm = new THREE.Group();
-      rightArm.position.set(0.24, -0.54, 0.02);
-      rightArm.add(makePoly([
-        [0.0, 0.06], [0.46, 0.12], [0.92, -0.44], [0.76, -0.54], [0.38, -0.04], [0.02, -0.08],
-      ], 0.12, matBlack, 0));
-      bodyGroup.add(rightArm);
-
-      // ── 2. Head, Horns, Hair Spikes & Antenna ───────────────
-      const headGroup = new THREE.Group();
-      headGroup.position.set(0.0, 0.34, 0.04);
-      root.add(headGroup);
-
-      // Main faceted angular black head
-      headGroup.add(makePoly([
-        [-0.64, 0.18], [-0.30, 0.56], [0.58, 0.28],
-        [0.54, -0.16], [0.04, -0.62], [-0.58, -0.12],
-      ], 0.34, matBlack, 0));
-
-      // Tall left horn-ear pointing sharply up-right
-      const leftHorn = makePoly([
-        [-0.46, 0.34], [0.16, 1.08], [0.02, 0.36],
-      ], 0.18, matBlack, -0.04);
-      headGroup.add(leftHorn);
-
-      // Dramatic sweeping long right horn-blade (signature silhouette!)
-      const rightHorn = makePoly([
-        [0.08, 0.30], [1.22, 1.24], [0.56, 0.24],
-      ], 0.18, matBlack, -0.04);
-      headGroup.add(rightHorn);
-
-      // Secondary sharp right hair spikes fanning outward
-      headGroup.add(makePoly([
-        [0.44, 0.30], [1.18, 0.44], [0.48, 0.06],
-      ], 0.12, matBlack, -0.08));
-      headGroup.add(makePoly([
-        [0.46, 0.04], [1.06, -0.06], [0.44, -0.22],
-      ], 0.11, matBlack, -0.09));
-
-      // Iconic thin vertical black antenna needle on the left side
-      headGroup.add(makePoly([
-        [-0.78, -0.24], [-0.73, 0.94], [-0.69, 0.94], [-0.72, -0.24],
-      ], 0.08, matBlack, 0.02));
-
-      // ── 3. Electric Acid Neon-Green V-Notched Visor ─────────
-      const visor = makePoly([
-        [-0.56, 0.14], [-0.26, 0.44], [0.02, 0.10],
-        [0.24, 0.32], [0.60, 0.20], [0.46, -0.18],
-        [-0.08, -0.06], [-0.50, -0.08],
-      ], 0.06, matGreen, 0.18);
-      headGroup.add(visor);
-
-      // Crimson V-notch wedge accent cutting between the visor peaks
-      headGroup.add(makePoly([
-        [-0.04, 0.34], [0.10, 0.32], [0.00, 0.09],
-      ], 0.05, matBlack, 0.19));
-
-      // ── 4. Left Eye (Piercing Cyan-Blue Ring + Tracking White Pupil) ─
-      const leftEyeGroup = new THREE.Group();
-      leftEyeGroup.position.set(-0.27, 0.17, 0.22);
-      headGroup.add(leftEyeGroup);
-
-      // Sharp outer black lash brow flick
-      leftEyeGroup.add(makePoly([
-        [-0.22, 0.06], [-0.04, 0.19], [0.22, 0.15], [0.13, 0.06], [-0.12, 0.09],
-      ], 0.02, matBlack, 0.005));
-
-      // Outer black eye ring
-      const outerRing = new THREE.Mesh(new THREE.CircleGeometry(0.145, 28), matBlack);
-      outerRing.position.z = 0.01;
-      leftEyeGroup.add(outerRing);
-
-      // Glowing neon-green sclera sliver inside outer ring
-      const greenRing = new THREE.Mesh(new THREE.CircleGeometry(0.118, 28), matGreen);
-      greenRing.position.z = 0.014;
-      leftEyeGroup.add(greenRing);
-
-      // Thick black inner iris rim
-      const midBlack = new THREE.Mesh(new THREE.CircleGeometry(0.102, 28), matBlack);
-      midBlack.position.z = 0.018;
-      leftEyeGroup.add(midBlack);
-
-      // Electric cyan-blue iris
-      const cyanIris = new THREE.Mesh(new THREE.CircleGeometry(0.084, 28), matCyan);
-      cyanIris.position.z = 0.022;
-      leftEyeGroup.add(cyanIris);
-
-      // Bright white pupil (tracks cursor!)
-      const pupil = new THREE.Mesh(new THREE.CircleGeometry(0.044, 24), matWhite);
-      pupil.position.z = 0.026;
-      leftEyeGroup.add(pupil);
-
-      // Eyelid blink cover (neon green)
-      const leftEyelid = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.30), matGreen);
-      leftEyelid.position.set(0, 0.02, 0.032);
-      leftEyelid.scale.y = 0.001;
-      leftEyeGroup.add(leftEyelid);
-
-      // ── 5. Right Eye (Signature Graphic Black X-Wink / Surprised Cyan Eye) ─
-      const rightEyeWink = new THREE.Group();
-      rightEyeWink.position.set(0.27, 0.06, 0.22);
-      headGroup.add(rightEyeWink);
-
-      // Curved sharp horizontal wink arc
-      rightEyeWink.add(makePoly([
-        [-0.22, -0.08], [0.02, 0.06], [0.22, -0.02], [0.18, -0.08], [0.00, -0.01], [-0.18, -0.12],
-      ], 0.02, matBlack, 0.01));
-      // Crossing angled lash slash (forming the iconic X-wink)
-      rightEyeWink.add(makePoly([
-        [-0.04, 0.16], [0.02, 0.16], [0.11, -0.14], [0.05, -0.14],
-      ], 0.02, matBlack, 0.012));
-
-      // Surprised/listening wide-open right cyan eye (hidden during normal X-wink)
-      const rightEyeOpen = new THREE.Group();
-      rightEyeOpen.position.set(0.27, 0.07, 0.225);
-      rightEyeOpen.visible = false;
-      const rOuter = new THREE.Mesh(new THREE.CircleGeometry(0.13, 24), matBlack);
-      rOuter.position.z = 0.01;
-      const rCyan = new THREE.Mesh(new THREE.CircleGeometry(0.08, 24), matCyan);
-      rCyan.position.z = 0.016;
-      const rPupil = new THREE.Mesh(new THREE.CircleGeometry(0.04, 20), matWhite);
-      rPupil.position.z = 0.022;
-      rightEyeOpen.add(rOuter, rCyan, rPupil);
-      headGroup.add(rightEyeOpen);
-
-      // ── 6. Live Audio-Reactive Zigzag Mouth (\/\/\/) ────────
-      const mouthGroup = new THREE.Group();
-      mouthGroup.position.set(-0.02, -0.25, 0.21);
-      headGroup.add(mouthGroup);
-
-      // Inner speaking mouth cavity (glows subtle crimson/green when jaw opens)
-      const mouthCavityGeo = new THREE.PlaneGeometry(0.42, 0.16);
-      const mouthCavityMat = new THREE.MeshBasicMaterial({ color: 0xff004c, transparent: true, opacity: 0.0 });
-      const mouthCavity = new THREE.Mesh(mouthCavityGeo, mouthCavityMat);
-      mouthCavity.position.z = -0.005;
-      mouthGroup.add(mouthCavity);
-
-      const zigzagBaseX = [-0.26, -0.16, -0.07, 0.02, 0.12, 0.22, 0.30];
-      const zigzagBaseY = [-0.01, 0.022, -0.022, 0.028, -0.028, 0.018, 0.00];
-
-      function makeZigzagLine(zOffset) {
-        const pts = zigzagBaseX.map((x, i) => new THREE.Vector3(x, zigzagBaseY[i], zOffset));
-        const geo = new THREE.BufferGeometry().setFromPoints(pts);
-        return new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xffffff }));
-      }
-      const upperLip = makeZigzagLine(0.01);
-      const upperLipThick = makeZigzagLine(0.011);
-      upperLipThick.position.y = 0.006;
-      const lowerLip = makeZigzagLine(0.01);
-      lowerLip.visible = false;
-      mouthGroup.add(upperLip, upperLipThick, lowerLip);
-
-      // ── 7. Floating Crimson Starburst Sparks (behind CAPRI) ─
-      const sparkGroup = new THREE.Group();
-      root.add(sparkGroup);
-      const sparks = [];
-      for (let i = 0; i < 16; i++) {
-        const s = 0.025 + Math.random() * 0.035;
-        const m = makePoly([[0, s], [s * 0.6, 0], [0, -s], [-s * 0.6, 0]], 0.01, i % 3 === 0 ? matWhite : matCrimson, -0.45);
-        const angle = (i / 16) * Math.PI * 2;
-        const radius = 0.85 + Math.random() * 0.55;
-        m.userData = { angle, radius, speed: 0.3 + Math.random() * 0.5, baseY: -0.2 + Math.random() * 1.4, phase: Math.random() * 6.28 };
-        sparkGroup.add(m);
-        sparks.push(m);
-      }
-
-      scene.add(root);
-
-      let blinkTimer = 2.4;
-      let blinkAmount = 0;
-      let idleSway = 0;
-
-      return {
-        update(dt, elapsed, mouthLevel, mood, state) {
-          idleSway = elapsed;
-
-          // Subtle taskbar breathing & perched bounce
-          bodyGroup.position.y = Math.sin(elapsed * 1.8) * 0.022;
-          headGroup.position.y = 0.34 + Math.sin(elapsed * 1.8 + 0.5) * 0.03;
-
-          // Curious cursor lookAt + subtle idle glancing when perched
-          const idleLookX = Math.sin(elapsed * 0.65) * 0.09;
-          const targetRotY = THREE.MathUtils.clamp(pointerX * 0.30 + idleLookX, -0.45, 0.45);
-          const targetRotX = THREE.MathUtils.clamp(-pointerY * 0.16 + (state === 'thinking' ? -0.09 : 0), -0.25, 0.25);
-          headGroup.rotation.y += (targetRotY - headGroup.rotation.y) * Math.min(1, dt * 5);
-          headGroup.rotation.x += (targetRotX - headGroup.rotation.x) * Math.min(1, dt * 5);
-          headGroup.rotation.z = Math.sin(elapsed * 1.1) * 0.035 + (mood === 'happy' ? 0.06 : mood === 'angry' ? -0.07 : 0);
-
-          // Horn twitch on listening/thinking
-          const twitch = (state === 'listening' || state === 'dispatching') ? Math.sin(elapsed * 14) * 0.03 : 0;
-          leftHorn.rotation.z = twitch;
-          rightHorn.rotation.z = -twitch;
-
-          // Arms gently perched on bottom taskbar edge, gesturing slightly while speaking
-          const talkGesture = mouthLevel * 0.18;
-          leftArm.rotation.z = Math.sin(elapsed * 1.4) * 0.035 - talkGesture;
-          rightArm.rotation.z = -Math.sin(elapsed * 1.4 + 1.0) * 0.035 + talkGesture;
-
-          // Left eye pupil cursor tracking
-          pupil.position.x = THREE.MathUtils.clamp(pointerX * 0.028, -0.028, 0.028);
-          pupil.position.y = THREE.MathUtils.clamp(pointerY * 0.024, -0.024, 0.024);
-
-          // Auto-blinking on left eye
-          blinkTimer -= dt;
-          if (blinkTimer <= 0) {
-            blinkAmount = 1.0;
-            blinkTimer = 2.4 + Math.random() * 3.4;
-          }
-          if (blinkAmount > 0) {
-            blinkAmount = Math.max(0, blinkAmount - dt * 7.5);
-            leftEyelid.scale.y = Math.max(0.001, Math.sin(blinkAmount * Math.PI));
-          } else {
-            leftEyelid.scale.y = 0.001;
-          }
-
-          // Right eye mood expression (X-wink vs wide cyan eye)
-          const wideOpen = (mood === 'surprised' || state === 'listening');
-          rightEyeOpen.visible = wideOpen;
-          rightEyeWink.visible = !wideOpen;
-          rightEyeWink.rotation.z = mood === 'angry' ? -0.22 : (mood === 'happy' ? 0.12 : 0);
-
-          // Visor & rim color reactivity
-          if (state === 'error' || mood === 'angry') {
-            matGreen.color.setHex(0x66ff33);
-            rimCrimson.intensity = 3.5;
-          } else if (state === 'dispatching' || state === 'executing') {
-            matGreen.color.setHex(0x00ffaa);
-            rimGreen.intensity = 2.2;
-          } else {
-            matGreen.color.setHex(0x19ff5e);
-            rimCrimson.intensity = 2.0 + mouthLevel * 1.5;
-            rimGreen.intensity = 1.1;
-          }
-
-          // Live Audio-Reactive Zigzag Mouth Lip-Sync!
-          const open = Math.min(1.0, mouthLevel * 1.35);
-          const upPos = upperLip.geometry.attributes.position;
-          const upPos2 = upperLipThick.geometry.attributes.position;
-          const loPos = lowerLip.geometry.attributes.position;
-          for (let i = 0; i < zigzagBaseX.length; i++) {
-            const edgeFade = (i === 0 || i === zigzagBaseX.length - 1) ? 0.15 : 1.0;
-            const wave = Math.sin(elapsed * 34 + i * 1.6) * open * 0.025 * edgeFade;
-            const uy = zigzagBaseY[i] + open * 0.065 * edgeFade + wave;
-            const ly = zigzagBaseY[i] - open * 0.095 * edgeFade - wave;
-            upPos.setY(i, uy);
-            upPos2.setY(i, uy + 0.006);
-            loPos.setY(i, ly);
-          }
-          upPos.needsUpdate = true;
-          upPos2.needsUpdate = true;
-          loPos.needsUpdate = true;
-          lowerLip.visible = open > 0.08;
-          mouthCavity.scale.y = Math.max(0.05, open * 1.15);
-          mouthCavityMat.opacity = open > 0.08 ? Math.min(0.88, open * 0.9) : 0.0;
-
-          // Subtle crimson starburst sparks floating behind CAPRI
-          for (const sp of sparks) {
-            const d = sp.userData;
-            const a = d.angle + elapsed * d.speed * 0.22;
-            sp.position.x = Math.cos(a) * d.radius;
-            sp.position.y = d.baseY + Math.sin(elapsed * 1.3 + d.phase) * 0.12;
-            sp.scale.setScalar(0.75 + Math.sin(elapsed * 3.5 + d.phase) * 0.25 + mouthLevel * 0.35);
-          }
-        },
-      };
-    }
-
-    // ── Optional VRM Fallback (if avatar_mode === 'vrm') ──────
-    async function buildVrmAvatar() {
-      const loader = new GLTFLoader();
-      loader.register((parser) => new VRMLoaderPlugin(parser));
-      const vrm = (await loader.loadAsync('/avatar.vrm')).userData.vrm;
-      VRMUtils.rotateVRM0(vrm);
-      scene.add(vrm.scene);
-      const armSign = vrm.meta?.metaVersion === '0' ? -1 : 1;
-      const lu = vrm.humanoid?.getNormalizedBoneNode('leftUpperArm');
-      const ru = vrm.humanoid?.getNormalizedBoneNode('rightUpperArm');
-      if (lu) lu.rotation.z = -1.25 * armSign;
-      if (ru) ru.rotation.z = 1.25 * armSign;
-      const headNode = vrm.humanoid?.getNormalizedBoneNode('head');
-      const headY = headNode ? headNode.getWorldPosition(new THREE.Vector3()).y : 1.45;
-      camera.position.set(0, headY * 0.96, headY * 1.32);
-      controls.target.set(0, headY * 0.9, 0);
-      return {
-        update(dt, _elapsed, mouthLevel, mood) {
-          vrm.expressionManager?.setValue('aa', Math.min(1, mouthLevel));
-          for (const m of ['happy', 'relaxed', 'angry', 'sad', 'surprised']) {
-            vrm.expressionManager?.setValue(m, mood === m ? 0.7 : 0);
-          }
-          vrm.update(dt);
-        },
-      };
-    }
-
-    // Fetch initial state to choose capri_3d vs vrm
-    let avatarRig = null;
-    try {
-      lastState = await (await fetch('/api/state')).json();
-    } catch { lastState = null; }
-    const requestedAvatar = params.get('avatar') || lastState?.avatar_mode || 'capri_3d';
-    avatarRig = requestedAvatar === 'vrm' ? await buildVrmAvatar() : buildCapri3D();
-
-    // ── Web Audio Analyser (for browser mode playback) ────────
-    const voice = document.getElementById('voice');
-    const audioCtx = new AudioContext();
-    const analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 512;
-    audioCtx.createMediaElementSource(voice).connect(analyser);
-    analyser.connect(audioCtx.destination);
-    const timeSamples = new Float32Array(analyser.fftSize);
+    // ── Synced Lip-Sync Envelope + /next Poller ───────────────
+    const voiceEl = document.getElementById('voice');
+    let activeEnvelope = null;
+    let envelopeStartMs = 0;
+    let envelopeFps = 30;
+    let currentMood = 'relaxed';
+    let currentState = 'dormant';
+    let lastAnimNonce = 0;
 
     function currentMouthLevel() {
-      // 1. Native desktop speaker playback synced envelope (zero browser autoplay block!)
       if (activeEnvelope && activeEnvelope.length > 0) {
-        const sec = (performance.now() - envelopeStartMs) / 1000;
-        const idx = Math.floor(sec * envelopeFps);
-        if (idx >= 0 && idx < activeEnvelope.length) {
-          return activeEnvelope[idx];
-        }
+        const idx = Math.floor(((performance.now() - envelopeStartMs) / 1000) * envelopeFps);
+        if (idx >= 0 && idx < activeEnvelope.length) return activeEnvelope[idx];
         activeEnvelope = null;
-      }
-      // 2. Browser <audio> element live loudness
-      if (!voice.paused) {
-        analyser.getFloatTimeDomainData(timeSamples);
-        let sum = 0;
-        for (const s of timeSamples) sum += s * s;
-        return Math.min(1.0, Math.sqrt(sum / timeSamples.length) * 5.0);
       }
       return 0;
     }
 
-    // ── Bubble & HUD helpers ──────────────────────────────────
-    function showBubble(text, state, mood, autoHideMs = 7000) {
-      const bubble = document.getElementById('bubble');
-      const dot = document.getElementById('state-dot');
-      document.getElementById('state-label').textContent = `CAPRI · ${state || 'online'}`;
-      dot.className = `state-dot ${state || ''}`;
-      if (!text) {
-        bubble.classList.remove('visible');
-        return;
-      }
-      document.getElementById('bubble-text').textContent = text;
-      bubble.classList.add('visible');
-      clearTimeout(bubbleTimer);
-      if (autoHideMs > 0) {
-        bubbleTimer = setTimeout(() => bubble.classList.remove('visible'), autoHideMs);
-      }
-    }
-
-    function applyAvatarState(av) {
-      if (!av) return;
-      currentBehavioralState = av.behavioral_state || 'dormant';
-      currentMood = av.mood || 'relaxed';
-      if (av.subtitle) {
-        const sticky = ['listening', 'thinking', 'synthesizing', 'dispatching'].includes(currentBehavioralState);
-        showBubble(av.subtitle, currentBehavioralState, currentMood, sticky ? 0 : 7500);
-      }
-    }
-
-    // ── Polling /next ─────────────────────────────────────────
-    voice.onended = voice.onerror = () => fetch('/done', { method: 'POST' }).catch(() => {});
-
     async function pollNext() {
       try {
         const data = await (await fetch('/next')).json();
-        if (data.avatar) applyAvatarState(data.avatar);
-        if (data.mood) currentMood = data.mood;
-        if (data.subtitle) showBubble(data.subtitle, currentBehavioralState, currentMood, (data.duration || 4) * 1000 + 4500);
+        const av = data.avatar;
+        if (av) {
+          currentMood = av.mood || currentMood;
+          currentState = av.behavioral_state || currentState;
+          if (av.animation && av.animation_nonce && av.animation_nonce !== lastAnimNonce && !walkingIn && !dragging) {
+            lastAnimNonce = av.animation_nonce;
+            if (av.animation !== 'walk_in') rig.setAnimation(av.animation);
+          }
+          if (av.subtitle && !data.envelope && !data.audio && av.behavioral_state === 'listening') {
+            showSpeech(av.subtitle, 10);
+          }
+        }
         if (data.native_playback && Array.isArray(data.envelope)) {
           activeEnvelope = data.envelope;
           envelopeFps = data.fps || 30;
           envelopeStartMs = performance.now();
-        } else if (data.audio && voiceEnabled) {
-          voice.src = data.audio;
-          audioCtx.resume().catch(() => {});
-          await voice.play().catch(() => {});
-        } else if (data.audio && !voiceEnabled) {
-          fetch('/done', { method: 'POST' }).catch(() => {});
+          if (data.mood) currentMood = data.mood;
+          if (data.animation && !dragging) rig.setAnimation(data.animation);
+          if (data.subtitle) showSpeech(data.subtitle, data.duration || 2);
+        } else if (data.audio) {
+          voiceEl.src = data.audio;
+          if (data.envelope) {
+            activeEnvelope = data.envelope;
+            envelopeFps = data.fps || 30;
+            envelopeStartMs = performance.now();
+          }
+          if (data.subtitle) showSpeech(data.subtitle, data.duration || 2);
+          await voiceEl.play().catch(() => {});
         }
-      } catch { /* ignore */ }
-    }
-
-    if (isOverlay || lastState?.native_audio) {
-      // Native desktop companion: start polling immediately with ZERO click wall!
-      setInterval(pollNext, 220);
-      refreshState();
-    } else {
-      const gate = document.getElementById('start-gate');
-      gate.classList.add('visible');
-      gate.onclick = () => {
-        gate.classList.remove('visible');
-        audioCtx.resume();
-        setInterval(pollNext, 220);
-        refreshState();
-      };
-    }
-
-    // ── Native Python Mic Button (works inside pywebview & browser!) ─
-    const micBtn = document.getElementById('mic-btn');
-    const controlsEl = document.getElementById('pet-controls');
-    let recording = false;
-
-    micBtn.onclick = async () => {
-      if (!recording) {
-        const res = await (await fetch('/api/mic/start', { method: 'POST' })).json();
-        if (!res.ok) {
-          showBubble(res.error || 'Mic unavailable — click 💬 to type instead.', 'warning', 'sad', 5000);
-          return;
-        }
-        recording = true;
-        micBtn.classList.add('rec');
-        controlsEl.classList.add('recording');
-        micBtn.textContent = '⏹ Stop';
-        showBubble('Listening... click Stop when done.', 'listening', 'surprised', 0);
-      } else {
-        recording = false;
-        micBtn.classList.remove('rec');
-        controlsEl.classList.remove('recording');
-        micBtn.textContent = '🎙️ Talk';
-        showBubble('Thinking...', 'thinking', 'thinking', 0);
-        const res = await (await fetch('/api/mic/stop', { method: 'POST' })).json();
-        if (!res.ok && res.error) showBubble(res.error, 'warning', 'neutral', 4000);
-        await refreshState();
-      }
-    };
-
-    // ── Quick Chat Bar ────────────────────────────────────────
-    const quickChat = document.getElementById('quick-chat');
-    const chatInput = document.getElementById('chat-input');
-    document.getElementById('chat-toggle').onclick = () => {
-      const opening = !quickChat.classList.contains('open');
-      quickChat.classList.toggle('open', opening);
-      controlsEl.classList.toggle('pinned', opening);
-      if (opening) chatInput.focus();
-    };
-    async function sendChat(textOverride) {
-      const text = (textOverride ?? chatInput.value).trim();
-      if (!text) return;
-      if (textOverride === undefined) chatInput.value = '';
-      showBubble('Thinking...', 'thinking', 'thinking', 0);
-      await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, speak: voiceEnabled }),
-      });
-      await refreshState();
-    }
-    document.getElementById('send-btn').onclick = () => sendChat();
-    chatInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') sendChat();
-      if (e.key === 'Escape') { quickChat.classList.remove('open'); controlsEl.classList.remove('pinned'); }
-    });
-
-    // ── Relic Console Drawer + Native Desktop Window Expand/Shrink ─
-    const drawer = document.getElementById('drawer');
-    async function setDrawerOpen(open) {
-      drawer.classList.toggle('open', open);
-      if (window.pywebview?.api?.set_expanded) {
-        try { await window.pywebview.api.set_expanded(open); } catch {}
-      }
-      if (open) await refreshState();
-    }
-    document.getElementById('drawer-btn').onclick = () => setDrawerOpen(!drawer.classList.contains('open'));
-    document.getElementById('close-drawer').onclick = () => setDrawerOpen(false);
-    document.getElementById('stage-btn').onclick = () => {
-      stageIndex = (stageIndex + 1) % STAGES.length;
-      applyStage(STAGES[stageIndex]);
-    };
-    document.getElementById('quit-btn').onclick = () => window.pywebview?.api?.quit_app?.();
-    addEventListener('keydown', (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setDrawerOpen(!drawer.classList.contains('open'));
-      }
-    });
-
-    document.getElementById('drawer-tabs').onclick = (e) => {
-      const btn = e.target.closest('.tab-btn');
-      if (!btn) return;
-      activeTab = btn.dataset.tab;
-      document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
-      renderDrawer();
-    };
-
-    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    let cachedT3Threads = null;
-    let cachedT3Detail = null;
-
-    async function refreshState() {
-      try {
-        lastState = await (await fetch('/api/state')).json();
-        if (drawer.classList.contains('open')) renderDrawer();
       } catch {}
     }
 
-    async function loadT3Threads(project = '') {
-      const q = project ? `?project=${encodeURIComponent(project)}` : '';
-      cachedT3Threads = await (await fetch(`/api/t3/threads${q}`)).json();
-      renderDrawer();
+    if (!showcase) {
+      const pollMs = appState?.viewer?.poll_interval_ms ?? 180;
+      setInterval(pollNext, pollMs);
     }
 
-    function renderDrawer() {
-      const body = document.getElementById('drawer-body');
-      if (!lastState) { body.innerHTML = '<div class="meta">Loading...</div>'; return; }
-
-      if (activeTab === 'companion') {
-        const msgs = (lastState.messages || []).slice(-14).map((m) =>
-          `<div class="msg ${m.role}"><div class="meta">${esc(m.role)} · ${esc(m.mood)}</div><div>${esc(m.content)}</div></div>`
-        ).join('') || '<div class="meta">Say hi to CAPRI or ask her to prompt T3 Code.</div>';
-        body.innerHTML = `
-          <div class="card">
-            <h4>CAPRI Runtime</h4>
-            <div class="meta">Brain: ${esc(lastState.config_summary.llm_provider)} (${esc(lastState.config_summary.model)}) · T3: ${lastState.t3_available ? 'CONNECTED' : 'OFFLINE'}</div>
-            <div class="row">
-              <button class="btn-sm" data-cmd="/capri status">Status</button>
-              <button class="btn-sm" data-cmd="/t3 threads">T3 Threads</button>
-              <button class="btn-sm" data-cmd="/capri queue">Queue</button>
-            </div>
-          </div>
-          <div class="card"><h4>Conversation</h4>${msgs}</div>
-        `;
-        body.querySelectorAll('[data-cmd]').forEach((b) => { b.onclick = () => sendChat(b.dataset.cmd); });
-        return;
-      }
-
-      if (activeTab === 't3') {
-        const listHtml = cachedT3Threads
-          ? (cachedT3Threads.ok
-              ? (cachedT3Threads.threads || []).map((t) => `
-                  <div class="card">
-                    <h4>${esc(t.title || t.thread_id)}</h4>
-                    <div class="meta"><span class="status-tag">${esc(t.status)}</span> ${esc(t.model || '')}</div>
-                    <div class="row">
-                      <button class="btn-sm" data-t3-show="${esc(t.thread_id)}">Inspect</button>
-                      <button class="btn-sm" data-t3-send="${esc(t.thread_id)}">Follow up</button>
-                    </div>
-                  </div>`).join('') || '<div class="meta">No threads yet.</div>'
-              : `<div class="meta">${esc(cachedT3Threads.error)}</div>`)
-          : '<div class="meta">Click Refresh to read your running T3 Code threads externally.</div>';
-        const detailHtml = cachedT3Detail
-          ? `<div class="card"><h4>Result</h4><pre class="meta" style="white-space:pre-wrap;max-height:160px;overflow:auto">${esc(JSON.stringify(cachedT3Detail.data || cachedT3Detail, null, 2))}</pre></div>`
-          : '';
-        body.innerHTML = `
-          <div class="card">
-            <h4>Prompt T3 Code (Only External Action)</h4>
-            <input class="field" id="t3-proj" placeholder="Project path (default: /Users/Black/Agent/c)" />
-            <textarea class="field" id="t3-msg" placeholder="Prompt to send to a new T3 Code thread..."></textarea>
-            <div class="row">
-              <button class="btn-sm" id="t3-launch">Prompt T3 Code</button>
-              <button class="btn-sm" id="t3-refresh">Refresh Threads</button>
-            </div>
-          </div>
-          ${detailHtml}
-          ${listHtml}
-        `;
-        body.querySelector('#t3-refresh').onclick = () => loadT3Threads(body.querySelector('#t3-proj').value.trim());
-        body.querySelector('#t3-launch').onclick = async () => {
-          const message = body.querySelector('#t3-msg').value.trim();
-          const project = body.querySelector('#t3-proj').value.trim();
-          if (!message) return;
-          cachedT3Detail = await (await fetch('/api/t3/start', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ project, message }),
-          })).json();
-          await loadT3Threads(project);
-        };
-        body.querySelectorAll('[data-t3-show]').forEach((b) => {
-          b.onclick = async () => {
-            cachedT3Detail = await (await fetch(`/api/t3/thread?id=${encodeURIComponent(b.dataset.t3Show)}`)).json();
-            renderDrawer();
-          };
-        });
-        body.querySelectorAll('[data-t3-send]').forEach((b) => {
-          b.onclick = async () => {
-            const msg = prompt('Follow-up prompt for this T3 Code thread:');
-            if (!msg) return;
-            cachedT3Detail = await (await fetch('/api/t3/send', {
-              method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ thread_id: b.dataset.t3Send, message: msg }),
-            })).json();
-            renderDrawer();
-          };
-        });
-        return;
-      }
-
-      if (activeTab === 'queue') {
-        const pendingDecs = (lastState.decisions || []).filter((d) => d.status === 'pending');
-        const decHtml = pendingDecs.map((d) => `
-          <div class="card">
-            <h4>Decision: ${esc(d.question)}</h4>
-            <div class="row">${(d.options || []).map((o) => `<button class="btn-sm" data-dec="${esc(d.id)}" data-opt="${esc(o.id)}">${esc(o.label)}</button>`).join('')}</div>
-          </div>`).join('');
-        const tasks = (lastState.tasks || []).map((t) => `
-          <div class="card">
-            <h4>${esc(t.title)}</h4>
-            <div class="meta"><span class="status-tag">${esc(t.status)}</span> ${esc(t.synthesis?.mode || '')}</div>
-            <div class="row">${['READY', 'QUEUED', 'AWAITING_INPUT'].includes(t.status) ? `<button class="btn-sm" data-dispatch="${esc(t.id)}">Dispatch to T3 Code</button>` : ''}</div>
-          </div>`).join('') || '<div class="meta">Queue empty.</div>';
-        body.innerHTML = `${decHtml}${tasks}`;
-        body.querySelectorAll('[data-dispatch]').forEach((b) => {
-          b.onclick = async () => {
-            await fetch('/api/tasks/dispatch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ task_id: b.dataset.dispatch }) });
-            await refreshState();
-          };
-        });
-        body.querySelectorAll('[data-dec]').forEach((b) => {
-          b.onclick = async () => {
-            await fetch('/api/decisions/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision_id: b.dataset.dec, option_id: b.dataset.opt }) });
-            await refreshState();
-          };
-        });
-        return;
-      }
-
-      if (activeTab === 'mikoshi') {
-        body.innerHTML = `
-          <div class="card">
-            <h4>Add MIKOSHI Memory</h4>
-            <input class="field" id="mem-key" placeholder="Key" />
-            <textarea class="field" id="mem-val" placeholder="Memory content"></textarea>
-            <div class="row"><button class="btn-sm" id="add-mem">Save</button></div>
-          </div>
-          ${(lastState.memories || []).map((m) => `
-            <div class="card">
-              <div class="row" style="justify-content:space-between;margin-top:0">
-                <span><span class="status-tag">${esc(m.tier)}</span> <strong>${esc(m.key)}</strong></span>
-                ${m.tier !== 'identity' ? `<button class="btn-sm danger" data-del="${esc(m.id)}">Del</button>` : ''}
-              </div>
-              <div style="margin-top:4px">${esc(m.content)}</div>
-            </div>`).join('')}
-        `;
-        body.querySelector('#add-mem').onclick = async () => {
-          const key = body.querySelector('#mem-key').value.trim();
-          const content = body.querySelector('#mem-val').value.trim();
-          if (!key || !content) return;
-          await fetch('/api/memories', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tier: 'user', key, content }) });
-          await refreshState();
-        };
-        body.querySelectorAll('[data-del]').forEach((b) => {
-          b.onclick = async () => {
-            await fetch('/api/memories/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: b.dataset.del }) });
-            await refreshState();
-          };
-        });
-        return;
-      }
-
-      if (activeTab === 'engrams') {
-        body.innerHTML = (lastState.engrams || []).map((e) => `
-          <div class="card">
-            <div class="row" style="justify-content:space-between;margin-top:0">
-              <strong>${esc(e.name)}</strong>
-              <button class="btn-sm ${e.enabled ? '' : 'danger'}" data-eng="${esc(e.id)}" data-next="${!e.enabled}">${e.enabled ? 'ON' : 'OFF'}</button>
-            </div>
-            <div class="meta" style="margin-top:3px">${esc(e.cognitive_function)}</div>
-          </div>`).join('');
-        body.querySelectorAll('[data-eng]').forEach((b) => {
-          b.onclick = async () => {
-            await fetch('/api/engrams/toggle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: b.dataset.eng, enabled: b.dataset.next === 'true' }) });
-            await refreshState();
-          };
-        });
-        return;
-      }
-
-      if (activeTab === 'blackwall') {
-        const p = lastState.policy;
-        body.innerHTML = `
-          <div class="card">
-            <h4>BLACKWALL Controls</h4>
-            <div class="row">
-              ${['OBSERVER', 'ASSISTANT', 'ORCHESTRATOR', 'AUTONOMOUS'].map((lvl) =>
-                `<button class="btn-sm ${p.autonomy_level === lvl ? '' : 'danger'}" data-lvl="${lvl}">${lvl}</button>`
-              ).join('')}
-            </div>
-            <div class="row" style="margin-top:8px">
-              <button class="btn-sm ${p.global_paused ? '' : 'danger'}" id="bw-pause">${p.global_paused ? 'Resume CAPRI' : 'Pause All T3 Prompts'}</button>
-            </div>
-          </div>
-          <div class="card"><h4>Audit</h4>${(lastState.audit || []).slice(0, 10).map((a) => `<div class="meta">[${esc(a.outcome)}] ${esc(a.summary)}</div>`).join('') || '<div class="meta">Clean.</div>'}</div>
-        `;
-        body.querySelectorAll('[data-lvl]').forEach((b) => {
-          b.onclick = async () => {
-            await fetch('/api/policy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ autonomy_level: b.dataset.lvl }) });
-            await refreshState();
-          };
-        });
-        body.querySelector('#bw-pause').onclick = async () => {
-          await fetch('/api/policy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ global_paused: !p.global_paused }) });
-          await refreshState();
-        };
-      }
-    }
-
-    // ── Animation Loop ────────────────────────────────────────
+    // ── Main 60fps Animation Loop ─────────────────────────────
     const clock = new THREE.Clock();
     let elapsed = 0;
     let smoothMouth = 0;
+    const walkSpeed = animCfg.entrance?.walk_speed_px_per_sec ?? 260;
+    const gravity = animCfg.grab_drag?.gravity_px_per_sec2 ?? 1900;
 
     renderer.setAnimationLoop(() => {
-      const dt = Math.min(clock.getDelta(), 0.1);
+      const dt = Math.min(clock.getDelta(), 0.05);
       elapsed += dt;
-      const targetMouth = currentMouthLevel();
-      smoothMouth += (targetMouth - smoothMouth) * 0.45;
-      avatarRig?.update(dt, elapsed, smoothMouth, currentMood, currentBehavioralState);
-      controls.update();
+
+      // 1. Entrance walk-in from screen right -> settle into sitting on taskbar!
+      if (walkingIn) {
+        capriX -= walkSpeed * dt;
+        if (capriX <= targetX) {
+          capriX = targetX;
+          walkingIn = false;
+          rig.setAnimation(animCfg.entrance?.settle_into_sit !== false ? 'idle_sit' : 'idle_stand');
+        }
+      }
+
+      // 2. Gravity fall back onto the taskbar when dropped after dragging by hands/arms!
+      if (falling) {
+        vy -= gravity * dt;
+        capriY += vy * dt;
+        if (capriY <= 8) {
+          capriY = 8;
+          vy = 0;
+          falling = false;
+          rig.endGrab();
+        }
+      }
+
+      rig.root.position.set(capriX, capriY, 0);
+
+      // 3. Lip-sync smoothing & auto-fade speech bubble when silent
+      const rawMouth = showcase === 't3_hack' ? 0.65 : currentMouthLevel();
+      const smoothFactor = animCfg.lipsync?.smoothing ?? 0.48;
+      smoothMouth += (rawMouth - smoothMouth) * smoothFactor;
+      const talking = smoothMouth > 0.04;
+
+      if (bubbleHideAt > 0 && !talking && performance.now() > bubbleHideAt && currentState !== 'listening' && currentState !== 'thinking') {
+        bubbleEl.classList.remove('visible');
+        bubbleHideAt = 0;
+      }
+      positionSpeechBubble();
+
+      // 4. Update articulated full-body 3D Capri rig
+      rig.update(dt, elapsed, {
+        mouthLevel: smoothMouth,
+        mood: currentMood,
+        state: currentState,
+        pointerNormX,
+        pointerNormY,
+        talking,
+        forceWink: showcase === 'wink',
+      });
+
       renderer.render(scene, camera);
+      if (!showcase) pushHitRects();
     });
   </script>
 </body>

@@ -1,0 +1,472 @@
+/**
+ * Head-Click Relic Console & Kit Creation Dev Menu (100% i18n data-driven — zero hardcoded labels).
+ */
+export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, closeBtnEl, getState, refreshState, sendChat, onToggleDrawer, onTriggerAnim }) {
+  let activeTab = 'chat';
+  let cachedT3Threads = null;
+  let cachedT3Detail = null;
+  let editingKit = null; // { kind, id, script }
+  let micRecording = false;
+
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  function tr(key, vars = {}) {
+    const state = getState();
+    const strings = state?.i18n?.strings || {};
+    let node = strings;
+    for (const part of key.split('.')) {
+      if (node && typeof node === 'object' && part in node) node = node[part];
+      else { node = key; break; }
+    }
+    let str = Array.isArray(node) ? String(node[0] ?? key) : String(node ?? key);
+    for (const [k, v] of Object.entries(vars)) {
+      str = str.replaceAll(`{${k}}`, String(v));
+    }
+    return str;
+  }
+
+  function renderTabs() {
+    titleEl.textContent = tr('ui.console_title');
+    closeBtnEl.textContent = tr('ui.close');
+    const order = ['chat', 't3', 'kits', 'queue', 'mikoshi', 'blackwall', 'settings'];
+    tabsEl.innerHTML = order
+      .map((id) => `<button class="tab-btn ${activeTab === id ? 'active' : ''}" data-tab="${id}">${esc(tr(`ui.tabs.${id}`))}</button>`)
+      .join('');
+    tabsEl.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.onclick = () => {
+        activeTab = btn.dataset.tab;
+        render();
+      };
+    });
+  }
+
+  async function loadT3Threads(project = '') {
+    const q = project ? `?project=${encodeURIComponent(project)}` : '';
+    cachedT3Threads = await (await fetch(`/api/t3/threads${q}`)).json();
+    render();
+  }
+
+  function render() {
+    const state = getState();
+    if (!state) return;
+    renderTabs();
+
+    if (activeTab === 'chat') {
+      const cs = state.config_summary || {};
+      const t3Label = state.t3_available ? tr('ui.t3_connected') : tr('ui.t3_offline');
+      const msgs = (state.messages || []).slice(-18).map((m) =>
+        `<div class="msg ${esc(m.role)}"><div class="meta">${esc(m.role)} · ${esc(m.mood || 'neutral')}</div><div>${esc(m.content)}</div></div>`
+      ).join('') || `<div class="meta">${esc(tr('ui.chat_tab.empty'))}</div>`;
+
+      bodyEl.innerHTML = `
+        <div class="card">
+          <h4>${esc(tr('ui.chat_tab.quick_title'))}</h4>
+          <div class="meta">${esc(tr('ui.chat_tab.runtime_fmt', { provider: cs.llm_provider, model: cs.model, tts: cs.tts, kit_count: (state.kits || []).length, t3_state: t3Label }))}</div>
+          <div class="row">
+            <button class="btn-sm ${micRecording ? 'danger' : ''}" id="c-mic">${esc(micRecording ? tr('ui.chat_tab.stop_btn') : tr('ui.chat_tab.voice_btn'))}</button>
+            <button class="btn-sm" id="c-walk">${esc(tr('ui.chat_tab.walk_in_btn'))}</button>
+            <button class="btn-sm" id="c-sit">${esc(tr('ui.chat_tab.sit_btn'))}</button>
+            <button class="btn-sm" id="c-glitch">${esc(tr('ui.chat_tab.glitch_btn'))}</button>
+            <button class="btn-sm" id="c-t3">${esc(tr('ui.chat_tab.t3_threads_btn'))}</button>
+            <button class="btn-sm danger" id="c-clear">${esc(tr('ui.chat_tab.clear_btn'))}</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <input class="field" id="c-input" style="flex:1;margin-top:0" placeholder="${esc(tr('ui.chat_placeholder'))}" />
+            <button class="btn-sm" id="c-send">${esc(tr('ui.send'))}</button>
+          </div>
+        </div>
+        <div class="card">${msgs}</div>
+      `;
+
+      const inp = bodyEl.querySelector('#c-input');
+      const doSend = async () => {
+        const val = inp.value.trim();
+        if (!val) return;
+        inp.value = '';
+        await sendChat(val);
+        render();
+      };
+      bodyEl.querySelector('#c-send').onclick = doSend;
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') doSend(); });
+      bodyEl.querySelector('#c-mic').onclick = async () => {
+        if (!micRecording) {
+          const r = await (await fetch('/api/mic/start', { method: 'POST' })).json();
+          if (r.ok) micRecording = true;
+        } else {
+          micRecording = false;
+          await fetch('/api/mic/stop', { method: 'POST' });
+          await refreshState();
+        }
+        render();
+      };
+      bodyEl.querySelector('#c-walk').onclick = () => onTriggerAnim('walk_in');
+      bodyEl.querySelector('#c-sit').onclick = () => onTriggerAnim('toggle_sit');
+      bodyEl.querySelector('#c-glitch').onclick = () => onTriggerAnim('glitch_eyes');
+      bodyEl.querySelector('#c-t3').onclick = () => sendChat('/t3 threads');
+      bodyEl.querySelector('#c-clear').onclick = async () => {
+        await fetch('/api/chat/clear', { method: 'POST' });
+        await refreshState();
+      };
+      return;
+    }
+
+    if (activeTab === 't3') {
+      const threadsHtml = cachedT3Threads
+        ? (cachedT3Threads.ok
+            ? (cachedT3Threads.threads || []).map((th) => `
+                <div class="card">
+                  <h4>${esc(th.title || th.thread_id)}</h4>
+                  <div class="meta"><span class="status-tag">${esc(th.status)}</span> ${esc(th.model || '')}</div>
+                  <div class="row">
+                    <button class="btn-sm" data-t3-show="${esc(th.thread_id)}">${esc(tr('ui.t3_tab.inspect_btn'))}</button>
+                    <button class="btn-sm" data-t3-send="${esc(th.thread_id)}">${esc(tr('ui.t3_tab.followup_btn'))}</button>
+                  </div>
+                </div>`).join('') || `<div class="meta">${esc(tr('ui.t3_tab.no_threads'))}</div>`
+            : `<div class="meta">${esc(cachedT3Threads.error)}</div>`)
+        : `<div class="meta">${esc(tr('ui.t3_tab.hint'))}</div>`;
+
+      const detailHtml = cachedT3Detail
+        ? `<div class="card"><pre class="meta" style="white-space:pre-wrap;max-height:150px;overflow:auto">${esc(JSON.stringify(cachedT3Detail.data || cachedT3Detail, null, 2))}</pre></div>`
+        : '';
+
+      bodyEl.innerHTML = `
+        <div class="card">
+          <h4>${esc(tr('ui.t3_tab.title'))}</h4>
+          <input class="field" id="t3-proj" placeholder="${esc(tr('ui.t3_tab.project_placeholder'))}" />
+          <textarea class="field" id="t3-prompt" placeholder="${esc(tr('ui.t3_tab.prompt_placeholder'))}"></textarea>
+          <div class="row">
+            <button class="btn-sm" id="t3-launch">${esc(tr('ui.t3_tab.launch_btn'))}</button>
+            <button class="btn-sm" id="t3-refresh">${esc(tr('ui.t3_tab.refresh_btn'))}</button>
+          </div>
+        </div>
+        ${detailHtml}
+        ${threadsHtml}
+      `;
+      bodyEl.querySelector('#t3-refresh').onclick = () => loadT3Threads(bodyEl.querySelector('#t3-proj').value.trim());
+      bodyEl.querySelector('#t3-launch').onclick = async () => {
+        const message = bodyEl.querySelector('#t3-prompt').value.trim();
+        const project = bodyEl.querySelector('#t3-proj').value.trim();
+        if (!message) return;
+        onTriggerAnim('t3_hack');
+        cachedT3Detail = await (await fetch('/api/t3/start', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ project, message }),
+        })).json();
+        await loadT3Threads(project);
+      };
+      bodyEl.querySelectorAll('[data-t3-show]').forEach((b) => {
+        b.onclick = async () => {
+          cachedT3Detail = await (await fetch(`/api/t3/thread?id=${encodeURIComponent(b.dataset.t3Show)}`)).json();
+          render();
+        };
+      });
+      bodyEl.querySelectorAll('[data-t3-send]').forEach((b) => {
+        b.onclick = async () => {
+          const msg = prompt(tr('ui.t3_tab.followup_prompt'));
+          if (!msg) return;
+          onTriggerAnim('t3_hack');
+          cachedT3Detail = await (await fetch('/api/t3/send', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ thread_id: b.dataset.t3Send, message: msg }),
+          })).json();
+          render();
+        };
+      });
+      return;
+    }
+
+    if (activeTab === 'kits') {
+      const editorHtml = editingKit
+        ? `<div class="card" style="border-color:var(--green)">
+            <h4>${esc(editingKit.kind)}:${esc(editingKit.id)} — scripts/main.py</h4>
+            <textarea class="field" id="kit-edit-code" style="min-height:130px;font-family:var(--mono)">${esc(editingKit.script)}</textarea>
+            <div class="row">
+              <button class="btn-sm" id="kit-save-code">${esc(tr('ui.kits_tab.save_script_btn'))}</button>
+              <button class="btn-sm danger" id="kit-cancel-edit">${esc(tr('ui.close'))}</button>
+            </div>
+          </div>`
+        : '';
+
+      const kitsList = (state.kits || []).map((k) => `
+        <div class="card">
+          <div class="row" style="justify-content:space-between;margin-top:0">
+            <span><span class="status-tag">${esc(k.kind)}</span> <strong>${esc(k.name)}</strong> <span class="meta">(${esc(k.id)})</span></span>
+            <button class="btn-sm ${k.enabled ? '' : 'danger'}" data-kit-en="${esc(k.kind)}:${esc(k.id)}" data-val="${!k.enabled}">
+              ${esc(k.enabled ? tr('ui.kits_tab.enabled_on') : tr('ui.kits_tab.enabled_off'))}
+            </button>
+          </div>
+          <div class="meta" style="margin-top:4px">${esc(k.cognitive_function)}</div>
+          ${k.commands?.length ? `<div class="meta">cmd: ${esc(k.commands.join(', '))}</div>` : ''}
+          <div class="row">
+            <button class="btn-sm ${k.scripts_enabled ? '' : 'danger'}" data-kit-sc="${esc(k.kind)}:${esc(k.id)}" data-val="${!k.scripts_enabled}">
+              ${esc(k.scripts_enabled ? tr('ui.kits_tab.scripts_on') : tr('ui.kits_tab.scripts_off'))}
+            </button>
+            <button class="btn-sm" data-kit-edit="${esc(k.kind)}:${esc(k.id)}">${esc(tr('ui.kits_tab.edit_script_btn'))}</button>
+            <button class="btn-sm" data-kit-test="${esc(k.kind)}:${esc(k.id)}">${esc(tr('ui.kits_tab.test_btn'))}</button>
+            <button class="btn-sm" data-kit-pack="${esc(k.kind)}:${esc(k.id)}">${esc(tr('ui.kits_tab.pack_btn'))}</button>
+          </div>
+        </div>
+      `).join('') || `<div class="meta">${esc(tr('ui.kits_tab.empty'))}</div>`;
+
+      bodyEl.innerHTML = `
+        <div class="card">
+          <h4>${esc(tr('ui.kits_tab.title'))}</h4>
+          <div class="meta">${esc(tr('ui.kits_tab.subtitle'))}</div>
+          <div class="row">
+            <button class="btn-sm" id="kits-unpack">${esc(tr('ui.kits_tab.unpack_all_btn'))}</button>
+            <button class="btn-sm" id="kits-reload">${esc(tr('ui.kits_tab.reload_btn'))}</button>
+          </div>
+        </div>
+        ${editorHtml}
+        <div class="card">
+          <h4>${esc(tr('ui.kits_tab.create_title'))}</h4>
+          <div class="row">
+            <input class="field" id="nk-id" style="flex:1;margin-top:0" placeholder="${esc(tr('ui.kits_tab.id_placeholder'))}" />
+            <select class="field" id="nk-kind" style="width:auto;margin-top:0">
+              <option value="engram">${esc(tr('ui.kits_tab.kind_engram'))}</option>
+              <option value="module">${esc(tr('ui.kits_tab.kind_module'))}</option>
+            </select>
+          </div>
+          <input class="field" id="nk-name" placeholder="${esc(tr('ui.kits_tab.name_placeholder'))}" />
+          <input class="field" id="nk-fn" placeholder="${esc(tr('ui.kits_tab.fn_placeholder'))}" />
+          <input class="field" id="nk-trig" placeholder="${esc(tr('ui.kits_tab.triggers_placeholder'))}" />
+          <input class="field" id="nk-cmds" placeholder="${esc(tr('ui.kits_tab.commands_placeholder'))}" />
+          <textarea class="field" id="nk-code" style="min-height:92px;font-family:var(--mono)" placeholder="${esc(tr('ui.kits_tab.script_placeholder'))}"></textarea>
+          <div class="row">
+            <label class="meta"><input type="checkbox" id="nk-allow-scripts" /> ${esc(tr('ui.kits_tab.scripts_on'))}</label>
+            <button class="btn-sm" id="nk-create">${esc(tr('ui.kits_tab.create_btn'))}</button>
+          </div>
+        </div>
+        ${kitsList}
+      `;
+
+      bodyEl.querySelector('#kits-unpack').onclick = async () => {
+        await fetch('/api/kits/unpack', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        await refreshState();
+      };
+      bodyEl.querySelector('#kits-reload').onclick = async () => {
+        await fetch('/api/kits/reload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        await refreshState();
+      };
+      bodyEl.querySelector('#nk-create').onclick = async () => {
+        const splitCsv = (v) => v.split(',').map((s) => s.trim()).filter(Boolean);
+        await fetch('/api/kits/create', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: bodyEl.querySelector('#nk-id').value.trim(),
+            name: bodyEl.querySelector('#nk-name').value.trim(),
+            kind: bodyEl.querySelector('#nk-kind').value,
+            cognitive_function: bodyEl.querySelector('#nk-fn').value.trim(),
+            activation_conditions: splitCsv(bodyEl.querySelector('#nk-trig').value),
+            commands: splitCsv(bodyEl.querySelector('#nk-cmds').value),
+            script_code: bodyEl.querySelector('#nk-code').value,
+            scripts_enabled: bodyEl.querySelector('#nk-allow-scripts').checked,
+          }),
+        });
+        await refreshState();
+      };
+      if (editingKit) {
+        bodyEl.querySelector('#kit-save-code').onclick = async () => {
+          const code = bodyEl.querySelector('#kit-edit-code').value;
+          await fetch('/api/kits/script', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ kind: editingKit.kind, id: editingKit.id, script_code: code }),
+          });
+          editingKit = null;
+          await refreshState();
+        };
+        bodyEl.querySelector('#kit-cancel-edit').onclick = () => { editingKit = null; render(); };
+      }
+      bodyEl.querySelectorAll('[data-kit-en]').forEach((b) => {
+        b.onclick = async () => {
+          const [kind, id] = b.dataset.kitEn.split(':');
+          await fetch('/api/kits/flags', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, id, enabled: b.dataset.val === 'true' }) });
+          await refreshState();
+        };
+      });
+      bodyEl.querySelectorAll('[data-kit-sc]').forEach((b) => {
+        b.onclick = async () => {
+          const [kind, id] = b.dataset.kitSc.split(':');
+          await fetch('/api/kits/flags', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, id, scripts_enabled: b.dataset.val === 'true' }) });
+          await refreshState();
+        };
+      });
+      bodyEl.querySelectorAll('[data-kit-edit]').forEach((b) => {
+        b.onclick = async () => {
+          const [kind, id] = b.dataset.kitEdit.split(':');
+          const res = await (await fetch(`/api/kits/script?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}`)).json();
+          editingKit = { kind, id, script: res.script || '' };
+          render();
+        };
+      });
+      bodyEl.querySelectorAll('[data-kit-test]').forEach((b) => {
+        b.onclick = async () => {
+          const [kind, id] = b.dataset.kitTest.split(':');
+          await fetch('/api/kits/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, id, arg: 'test' }) });
+          await refreshState();
+        };
+      });
+      bodyEl.querySelectorAll('[data-kit-pack]').forEach((b) => {
+        b.onclick = async () => {
+          const [kind, id] = b.dataset.kitPack.split(':');
+          await fetch('/api/kits/pack', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, id }) });
+          await refreshState();
+        };
+      });
+      return;
+    }
+
+    if (activeTab === 'queue') {
+      const pending = (state.decisions || []).filter((d) => d.status === 'pending');
+      const decHtml = pending.map((d) => `
+        <div class="card">
+          <h4>${esc(tr('ui.queue_tab.decision_prefix'))} ${esc(d.question)}</h4>
+          <div class="row">${(d.options || []).map((o) => `<button class="btn-sm" data-dec="${esc(d.id)}" data-opt="${esc(o.id)}">${esc(o.label)}</button>`).join('')}</div>
+        </div>`).join('');
+      const tasks = (state.tasks || []).map((tk) => `
+        <div class="card">
+          <h4>${esc(tk.title)}</h4>
+          <div class="meta"><span class="status-tag">${esc(tk.status)}</span> ${esc(tk.synthesis?.mode || '')}</div>
+          <div class="row">${['READY', 'QUEUED', 'AWAITING_INPUT'].includes(tk.status) ? `<button class="btn-sm" data-disp="${esc(tk.id)}">${esc(tr('ui.queue_tab.dispatch_btn'))}</button>` : ''}</div>
+        </div>`).join('') || `<div class="meta">${esc(tr('ui.queue_tab.empty'))}</div>`;
+
+      bodyEl.innerHTML = `
+        <div class="card">
+          <h4>${esc(tr('ui.queue_tab.new_title'))}</h4>
+          <textarea class="field" id="q-obj" placeholder="${esc(tr('ui.queue_tab.new_placeholder'))}"></textarea>
+          <div class="row"><button class="btn-sm" id="q-add">${esc(tr('ui.queue_tab.new_btn'))}</button></div>
+        </div>
+        ${decHtml}${tasks}
+      `;
+      bodyEl.querySelector('#q-add').onclick = async () => {
+        const objective = bodyEl.querySelector('#q-obj').value.trim();
+        if (!objective) return;
+        await fetch('/api/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ objective }) });
+        await refreshState();
+      };
+      bodyEl.querySelectorAll('[data-disp]').forEach((b) => {
+        b.onclick = async () => {
+          onTriggerAnim('t3_hack');
+          await fetch('/api/tasks/dispatch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ task_id: b.dataset.disp }) });
+          await refreshState();
+        };
+      });
+      bodyEl.querySelectorAll('[data-dec]').forEach((b) => {
+        b.onclick = async () => {
+          await fetch('/api/decisions/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision_id: b.dataset.dec, option_id: b.dataset.opt }) });
+          await refreshState();
+        };
+      });
+      return;
+    }
+
+    if (activeTab === 'mikoshi') {
+      bodyEl.innerHTML = `
+        <div class="card">
+          <h4>${esc(tr('ui.mikoshi_tab.add_title'))}</h4>
+          <input class="field" id="m-key" placeholder="${esc(tr('ui.mikoshi_tab.key_placeholder'))}" />
+          <textarea class="field" id="m-val" placeholder="${esc(tr('ui.mikoshi_tab.val_placeholder'))}"></textarea>
+          <div class="row"><button class="btn-sm" id="m-save">${esc(tr('ui.mikoshi_tab.save_btn'))}</button></div>
+        </div>
+        ${(state.memories || []).map((m) => `
+          <div class="card">
+            <div class="row" style="justify-content:space-between;margin-top:0">
+              <span><span class="status-tag">${esc(m.tier)}</span> <strong>${esc(m.key)}</strong></span>
+              ${m.tier !== 'identity' ? `<button class="btn-sm danger" data-mdel="${esc(m.id)}">${esc(tr('ui.mikoshi_tab.delete_btn'))}</button>` : ''}
+            </div>
+            <div style="margin-top:4px">${esc(m.content)}</div>
+          </div>`).join('')}
+      `;
+      bodyEl.querySelector('#m-save').onclick = async () => {
+        const key = bodyEl.querySelector('#m-key').value.trim();
+        const content = bodyEl.querySelector('#m-val').value.trim();
+        if (!key || !content) return;
+        await fetch('/api/memories', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tier: 'user', key, content }) });
+        await refreshState();
+      };
+      bodyEl.querySelectorAll('[data-mdel]').forEach((b) => {
+        b.onclick = async () => {
+          await fetch('/api/memories/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: b.dataset.mdel }) });
+          await refreshState();
+        };
+      });
+      return;
+    }
+
+    if (activeTab === 'blackwall') {
+      const p = state.policy;
+      bodyEl.innerHTML = `
+        <div class="card">
+          <h4>${esc(tr('ui.blackwall_tab.title'))}</h4>
+          <div class="row">
+            ${['OBSERVER', 'ASSISTANT', 'ORCHESTRATOR', 'AUTONOMOUS'].map((lvl) =>
+              `<button class="btn-sm ${p.autonomy_level === lvl ? '' : 'danger'}" data-lvl="${lvl}">${lvl}</button>`
+            ).join('')}
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="btn-sm ${p.global_paused ? '' : 'danger'}" id="bw-toggle">
+              ${esc(p.global_paused ? tr('ui.blackwall_tab.resume_btn') : tr('ui.blackwall_tab.pause_btn'))}
+            </button>
+          </div>
+        </div>
+        <div class="card">
+          <h4>${esc(tr('ui.blackwall_tab.audit_title'))}</h4>
+          ${(state.audit || []).slice(0, 12).map((a) => `<div class="meta">[${esc(a.outcome)}] ${esc(a.summary)}</div>`).join('') || `<div class="meta">${esc(tr('ui.blackwall_tab.audit_empty'))}</div>`}
+        </div>
+      `;
+      bodyEl.querySelectorAll('[data-lvl]').forEach((b) => {
+        b.onclick = async () => {
+          await fetch('/api/policy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ autonomy_level: b.dataset.lvl }) });
+          await refreshState();
+        };
+      });
+      bodyEl.querySelector('#bw-toggle').onclick = async () => {
+        await fetch('/api/policy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ global_paused: !p.global_paused }) });
+        await refreshState();
+      };
+      return;
+    }
+
+    if (activeTab === 'settings') {
+      const cs = state.config_summary || {};
+      const locs = state.i18n?.available || [{ locale: 'en', label: 'English' }];
+      bodyEl.innerHTML = `
+        <div class="card">
+          <h4>${esc(tr('ui.settings_tab.title'))}</h4>
+          <div class="meta">${esc(tr('ui.settings_tab.language_label'))}</div>
+          <select class="field" id="s-lang">
+            ${locs.map((l) => `<option value="${esc(l.locale)}" ${l.locale === cs.language ? 'selected' : ''}>${esc(l.label)} (${esc(l.locale)})</option>`).join('')}
+          </select>
+          <div class="meta" style="margin-top:8px">${esc(tr('ui.settings_tab.speech_fade_label'))}</div>
+          <input class="field" id="s-fade" type="number" step="0.5" min="1" max="30" value="${esc(cs.speech_fade_seconds ?? 5.5)}" />
+          <div class="meta" style="margin-top:8px">${esc(tr('ui.settings_tab.voice_speed_label'))}</div>
+          <input class="field" id="s-speed" type="number" step="0.05" min="0.7" max="1.6" value="${esc(cs.voice_speed ?? 1.13)}" />
+          <div class="row" style="margin-top:10px">
+            <button class="btn-sm" id="s-save">${esc(tr('ui.settings_tab.save_btn'))}</button>
+            <button class="btn-sm danger" id="s-quit">${esc(tr('ui.settings_tab.quit_btn'))}</button>
+          </div>
+        </div>
+      `;
+      bodyEl.querySelector('#s-save').onclick = async () => {
+        await fetch('/api/config', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            app: {
+              language: bodyEl.querySelector('#s-lang').value,
+              viewer: { speech_fade_seconds: parseFloat(bodyEl.querySelector('#s-fade').value) || 5.5 },
+            },
+            character: {
+              voice: { kokoro_speed: parseFloat(bodyEl.querySelector('#s-speed').value) || 1.13 },
+            },
+          }),
+        });
+        await refreshState();
+      };
+      bodyEl.querySelector('#s-quit').onclick = () => window.pywebview?.api?.quit_app?.();
+    }
+  }
+
+  closeBtnEl.onclick = () => onToggleDrawer(false);
+
+  return { render, tr };
+}

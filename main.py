@@ -1,21 +1,16 @@
-"""Project Capricorn (CAPRI) — Standalone On-Screen 3D Desktop Companion.
+"""Project Capricorn (CAPRI) — Standalone Full-Body 3D Desktop Companion.
 
-Sits directly on your desktop / taskbar as a transparent native window (no browser tab needed).
-Talk or type -> local Faster-Whisper ears -> Claude Haiku via terminal CLI (zero file/shell tools) ->
-local voice + lip-synced 3D CAPRI construct -> prompts T3 Code externally when you ask.
-
-Usage:
-  uv run main.py                   # Native transparent taskbar-perched desktop companion [default]
-  uv run main.py --mode ptt        # Terminal push-to-talk + desktop/web avatar
-  uv run main.py --mode vad        # Hands-free voice activity detection
-  uv run main.py --mode text       # Terminal text chat + avatar
-  uv run main.py --mode web        # Browser-only server mode (http://127.0.0.1:8080)
-  uv run main.py --check           # Print setup diagnostics and exit
+Runs as a full-screen transparent click-through desktop companion (not inside a web browser).
+Capri walks onto your taskbar from the right on start, hangs out with full-body animations,
+drags by her hands/arms with dangling physics, opens her hidden Console & Kit Dev Menu when
+you click her head, talks through Claude Haiku CLI + Kokoro blended voice, runs unlimited
+modular `.engram` / `.module` packs in `.runtime/`, and prompts T3 Code externally.
 """
 from __future__ import annotations
 
 import argparse
 import sys
+import threading
 import time
 import webbrowser
 
@@ -36,22 +31,19 @@ def _print_diagnostics(diag: dict) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Project Capricorn (CAPRI) — Standalone On-Screen 3D Desktop Companion.")
-    parser.add_argument(
-        "--mode",
-        choices=["desktop", "ptt", "vad", "web", "text"],
-        default="desktop",
-        help="Run mode (default: desktop transparent taskbar companion)",
-    )
+    parser = argparse.ArgumentParser(description="Project Capricorn (CAPRI) — Standalone 3D Desktop Companion.")
+    parser.add_argument("--mode", choices=["desktop", "ptt", "vad", "web", "text"], default="desktop")
     parser.add_argument("--overlay", action="store_true", help="Alias for --mode desktop")
     parser.add_argument("--avatar", choices=["capri_3d", "vrm"], help="Override avatar renderer")
-    parser.add_argument("--asr", choices=["local", "groq", "none"], help="Override speech-to-text backend")
-    parser.add_argument("--tts", choices=["kokoro", "system", "sovits", "edge"], help="Override text-to-speech backend")
-    parser.add_argument("--llm", choices=["claude_cli", "ollama", "openai_compat", "t3", "deterministic"], help="Override LLM backend")
+    parser.add_argument("--asr", choices=["local", "groq", "none"], help="Override STT backend")
+    parser.add_argument("--tts", choices=["kokoro", "system", "sovits", "edge"], help="Override TTS backend")
+    parser.add_argument("--llm", choices=["claude_cli", "ollama", "openai_compat", "t3", "deterministic"], help="Override LLM")
     parser.add_argument("--model", help="Override model name (e.g. haiku, qwen2.5:3b)")
+    parser.add_argument("--lang", help="Override locale (e.g. en, sv)")
     parser.add_argument("--port", type=int, help="Override local server port (default 8080)")
-    parser.add_argument("--no-browser", action="store_true", help="Do not auto-open browser window in web/ptt/text modes")
-    parser.add_argument("--check", action="store_true", help="Print setup diagnostics and exit")
+    parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--no-greeting", action="store_true", help="Skip spoken walk-in greeting")
+    parser.add_argument("--check", action="store_true", help="Run setup diagnostics and exit")
     args = parser.parse_args()
 
     mode = "desktop" if args.overlay else args.mode
@@ -66,6 +58,8 @@ def main() -> None:
         cfg["llm_provider"] = args.llm
     if args.model:
         cfg["model"] = args.model
+    if args.lang:
+        cfg["language"] = args.lang
 
     companion = CapriCompanion(cfg)
     diag = companion.diagnostics(eager_asr=(mode in ("ptt", "vad") and not args.check))
@@ -78,15 +72,21 @@ def main() -> None:
     viewer = ViewerServer(companion, cfg, port=args.port, native_audio=use_native_audio)
     url = viewer.start()
     companion.set_speech_callback(
-        lambda wav_path, mood, subtitle: viewer.enqueue_clip(
-            wav_path, mood=mood, subtitle=subtitle, wait_for_done=(mode in ("ptt", "vad"))
+        lambda wav_path, mood, subtitle, anim=None: viewer.enqueue_clip(
+            wav_path, mood=mood, subtitle=subtitle, animation=anim, wait_for_done=(mode in ("ptt", "vad"))
         )
     )
 
-    print(f"[capri] Companion server ready on {url} (mode: {mode}, brain: {cfg['llm_provider']}/{cfg['model']})")
+    print(f"[capri] Ready on {url} (mode={mode}, brain={cfg['llm_provider']}/{cfg['model']}, locale={companion.i18n.locale})")
 
     if mode == "desktop":
-        print("[capri] Launching native transparent taskbar-perched CAPRI companion...")
+        if not args.no_greeting:
+            def _delayed_greeting():
+                time.sleep(2.4)  # Let Capri walk onto the taskbar first, then speak!
+                line = companion.i18n.t("replies.greeting_walk_in", user_name=cfg.get("user_name", "Maxi"))
+                companion.speak_line(line, mood="happy", animation="wave")
+            threading.Thread(target=_delayed_greeting, daemon=True).start()
+
         launch_overlay(url, cfg)
         viewer.stop()
         return
@@ -98,33 +98,28 @@ def main() -> None:
             pass
 
     if mode == "web":
-        print("[capri] Running in web mode. Press Ctrl+C to quit.")
         try:
             while True:
                 time.sleep(1)
         except KeyboardInterrupt:
-            print("\nCAPRI offline.")
             viewer.stop()
             return
 
     if mode == "text":
-        print("[capri] Text mode ready. Type a message, /capri ..., or /t3 ... (Ctrl+C to quit).")
         while True:
             try:
                 user_text = input("\nYou: ").strip()
                 if not user_text:
                     continue
                 res = companion.handle_input(user_text, speak_reply=True, source="terminal")
-                print(f"CAPRI [{res.get('mood', 'neutral')}]: {res.get('reply')}")
+                print(f"Capri [{res.get('mood')}]: {res.get('reply')}")
             except (KeyboardInterrupt, EOFError):
-                print("\nCAPRI offline.")
                 viewer.stop()
                 return
 
-    print(f"[capri] Voice mode ({mode}) active. Ctrl+C to quit.")
     while True:
         try:
-            companion.set_avatar_state("listening", mood="surprised", subtitle="Listening...")
+            companion.set_avatar_state("listening", mood="surprised", subtitle=companion.i18n.t("ui.listening"), animation="listening")
             recording = asr.record_vad(cfg) if mode == "vad" else asr.record_push_to_talk()
             if not recording:
                 continue
@@ -133,9 +128,8 @@ def main() -> None:
                 print(f"[capri] {res.get('error')}")
                 continue
             print(f"You:   {res.get('transcript')}")
-            print(f"CAPRI: {res.get('reply')}")
+            print(f"Capri: {res.get('reply')}")
         except (KeyboardInterrupt, EOFError):
-            print("\nCAPRI offline.")
             viewer.stop()
             return
         except Exception as exc:

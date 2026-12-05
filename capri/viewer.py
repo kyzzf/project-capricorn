@@ -1,4 +1,4 @@
-"""CAPRI's Body Server — local HTTP server for the 3D CAPRI avatar, synced lip-sync envelope, native mic & speaker playback, and CAPRI + T3 REST API."""
+"""CAPRI's Body Server — local HTTP server for the full-body 3D Capri rig, lip-sync, native mic/speakers, Kit Dev API, and T3 Bridge."""
 from __future__ import annotations
 
 import io
@@ -50,10 +50,6 @@ class _NativeMicRecorder:
         self._chunks: list[np.ndarray] = []
         self._active = False
 
-    @property
-    def active(self) -> bool:
-        return self._active
-
     def start(self) -> dict[str, Any]:
         with self._lock:
             if self._active:
@@ -95,7 +91,7 @@ class _NativeMicRecorder:
 
 
 class ViewerServer:
-    """Thread-safe local HTTP server serving the 3D CAPRI companion and API."""
+    """Thread-safe local HTTP server serving the 3D Capri stage, Kit Dev API, Config/i18n API, and T3 Bridge."""
 
     def __init__(
         self,
@@ -121,15 +117,13 @@ class ViewerServer:
         self._page_last_seen = float("-inf")
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
-        self.mic = _NativeMicRecorder()
+        self.mic = _NativeMicRecorder(sample_rate=int(cfg.get("app", {}).get("asr", {}).get("sample_rate", 16000)))
 
     @property
     def url(self) -> str:
         return f"http://{self.host}:{self.port}"
 
     def start(self) -> str:
-        if str(self.cfg.get("avatar_mode", "capri_3d")).lower() == "vrm" and not self.avatar_path.exists():
-            raise FileNotFoundError(f"Avatar not found: {self.avatar_path}")
         handler_cls = _make_handler(self)
         self._httpd = ThreadingHTTPServer((self.host, self.port), partial(handler_cls, directory=str(ROOT / "client")))
         self.port = int(self._httpd.server_address[1])
@@ -143,22 +137,30 @@ class ViewerServer:
             self._httpd.server_close()
             self._httpd = None
 
-    def enqueue_clip(self, wav_path: Path, mood: str = "neutral", subtitle: str = "", *, wait_for_done: bool = False) -> None:
-        """Queue voice playback + lip-sync envelope. In native_audio mode, plays directly on PC speakers with zero click gate."""
-        envelope, duration = compute_lip_envelope(wav_path, fps=30)
+    def enqueue_clip(
+        self,
+        wav_path: Path,
+        mood: str = "neutral",
+        subtitle: str = "",
+        animation: str | None = None,
+        *,
+        wait_for_done: bool = False,
+    ) -> None:
+        fps = int(self.companion.cfg.get("animations", {}).get("lipsync", {}).get("fps", 30))
+        envelope, duration = compute_lip_envelope(wav_path, fps=fps)
         page_alive = (time.monotonic() - self._page_last_seen) < 4.0
 
         if self.native_audio:
-            # Push frame-synced lip-sync envelope to the 3D desktop window AND play natively on speakers
             if page_alive:
                 self._clips.put({
-                    "audio": None,  # played natively below — no browser autoplay block!
+                    "audio": None,
                     "native_playback": True,
                     "envelope": envelope,
-                    "fps": 30,
+                    "fps": fps,
                     "duration": duration,
                     "mood": mood,
                     "subtitle": subtitle,
+                    "animation": animation,
                 })
             if wait_for_done:
                 self._play_on_speakers(wav_path)
@@ -172,10 +174,11 @@ class ViewerServer:
                 "audio": f"audio/{wav_path.name}?v={time.time():.6f}",
                 "native_playback": False,
                 "envelope": envelope,
-                "fps": 30,
+                "fps": fps,
                 "duration": duration,
                 "mood": mood,
                 "subtitle": subtitle,
+                "animation": animation,
             })
             if wait_for_done and not self._finished.wait(timeout=duration + 12.0):
                 print("[viewer] avatar page did not report playback end in time; continuing.")
@@ -202,8 +205,7 @@ def _make_handler(viewer: ViewerServer):
             length = int(self.headers.get("Content-Length", "0") or "0")
             if length <= 0:
                 return {}
-            raw = self.rfile.read(length)
-            return json.loads(raw.decode("utf-8"))
+            return json.loads(self.rfile.read(length).decode("utf-8"))
 
         def _read_bytes(self) -> bytes:
             length = int(self.headers.get("Content-Length", "0") or "0")
@@ -246,8 +248,7 @@ def _make_handler(viewer: ViewerServer):
                     clip = viewer._clips.get_nowait()
                 except queue.Empty:
                     clip = {"audio": None}
-                snap = viewer.companion.snapshot()["avatar"]
-                clip["avatar"] = snap
+                clip["avatar"] = viewer.companion.snapshot()["avatar"]
                 return self._send_json(clip)
 
             if path == "/api/state":
@@ -255,6 +256,14 @@ def _make_handler(viewer: ViewerServer):
 
             if path == "/api/diagnostics":
                 return self._send_json(viewer.companion.diagnostics(eager_asr=False))
+
+            if path == "/api/kits":
+                return self._send_json({"ok": True, "kits": viewer.companion.kits.list_kits()})
+
+            if path == "/api/kits/script":
+                kind = (qs.get("kind") or ["engram"])[0]
+                kid = (qs.get("id") or [""])[0]
+                return self._send_json({"ok": True, "kind": kind, "id": kid, "script": viewer.companion.kits.get_kit_script(kind, kid)})
 
             if path == "/api/t3/status":
                 return self._send_json(viewer.companion.t3.status())
@@ -284,36 +293,127 @@ def _make_handler(viewer: ViewerServer):
                     return self._send_json({"ok": True})
 
                 if path == "/api/mic/start":
-                    viewer.companion.set_avatar_state("listening", mood="surprised", subtitle="Listening...")
+                    viewer.companion.set_avatar_state(
+                        "listening", mood="surprised", subtitle=viewer.companion.i18n.t("ui.listening"), animation="listening"
+                    )
                     return self._send_json(viewer.mic.start())
 
                 if path == "/api/mic/stop":
                     wav_bytes = viewer.mic.stop_wav()
                     if not wav_bytes:
-                        viewer.companion.set_avatar_state("dormant", mood="relaxed", subtitle="")
-                        return self._send_json({"ok": False, "error": "No audio recorded."})
-                    result = viewer.companion.handle_voice_wav(wav_bytes, speak_reply=True)
-                    return self._send_json(result)
+                        viewer.companion.set_avatar_state("dormant", mood="relaxed", subtitle="", animation="idle_sit")
+                        return self._send_json({"ok": False, "error": viewer.companion.i18n.t("replies.heard_nothing")})
+                    return self._send_json(viewer.companion.handle_voice_wav(wav_bytes, speak_reply=True))
 
                 if path == "/api/voice":
                     wav_bytes = self._read_bytes()
                     if not wav_bytes:
-                        return self._send_json({"ok": False, "error": "Empty audio payload"}, status=400)
-                    result = viewer.companion.handle_voice_wav(wav_bytes, speak_reply=True)
-                    return self._send_json(result)
+                        return self._send_json({"ok": False, "error": "Empty audio"}, status=400)
+                    return self._send_json(viewer.companion.handle_voice_wav(wav_bytes, speak_reply=True))
 
                 body = self._read_json()
 
                 if path == "/api/chat":
-                    text = str(body.get("text", "")).strip()
-                    speak_flag = bool(body.get("speak", True))
-                    result = viewer.companion.handle_input(text, speak_reply=speak_flag, source="desktop")
-                    return self._send_json(result)
+                    return self._send_json(
+                        viewer.companion.handle_input(
+                            str(body.get("text", "")),
+                            speak_reply=bool(body.get("speak", True)),
+                            source="desktop",
+                        )
+                    )
 
                 if path == "/api/chat/clear":
                     viewer.companion.store.clear_messages()
                     return self._send_json({"ok": True})
 
+                if path == "/api/interact":
+                    return self._send_json(
+                        viewer.companion.trigger_interaction(
+                            str(body.get("part", "poked")),
+                            speak=bool(body.get("speak", False)),
+                        )
+                    )
+
+                if path == "/api/animate":
+                    viewer.companion.trigger_animation(
+                        str(body.get("animation", "idle_sit")),
+                        mood=body.get("mood"),
+                        subtitle=body.get("subtitle"),
+                    )
+                    return self._send_json({"ok": True})
+
+                if path == "/api/config":
+                    viewer.companion.reload_config(body)
+                    return self._send_json({"ok": True, "state": viewer.companion.snapshot()})
+
+                # ── Kit Creation & Modular Pack Dev Menu API ────
+                if path == "/api/kits/create":
+                    created = viewer.companion.kits.create_kit(
+                        kit_id=str(body.get("id", "")),
+                        name=str(body.get("name", "")),
+                        kind=str(body.get("kind", "engram")),
+                        cognitive_function=str(body.get("cognitive_function", "")),
+                        reasoning_perspective=str(body.get("reasoning_perspective", "")),
+                        activation_conditions=list(body.get("activation_conditions") or []),
+                        commands=list(body.get("commands") or []),
+                        script_code=str(body.get("script_code", "")),
+                        scripts_enabled=bool(body.get("scripts_enabled", False)),
+                    )
+                    viewer.companion.store.record_audit("kit.created", "ok", f"Created {created['kit']['kind']}:{created['kit']['id']}")
+                    return self._send_json({"ok": True, **created})
+
+                if path == "/api/kits/script":
+                    saved = viewer.companion.kits.save_kit_script(
+                        str(body.get("kind", "engram")),
+                        str(body.get("id", "")),
+                        str(body.get("script_code", "")),
+                    )
+                    return self._send_json({"ok": True, **saved})
+
+                if path == "/api/kits/flags":
+                    updated = viewer.companion.kits.set_kit_flags(
+                        str(body.get("kind", "engram")),
+                        str(body.get("id", "")),
+                        enabled=body.get("enabled"),
+                        scripts_enabled=body.get("scripts_enabled"),
+                    )
+                    if updated:
+                        viewer.companion.store.record_audit(
+                            "kit.flags",
+                            "updated",
+                            f"{updated['kind']}:{updated['id']} enabled={updated['enabled']} scripts={updated['scripts_enabled']}",
+                        )
+                    return self._send_json({"ok": updated is not None, "kit": updated})
+
+                if path == "/api/kits/pack":
+                    arc = viewer.companion.kits.pack_kit(str(body.get("kind", "engram")), str(body.get("id", "")))
+                    return self._send_json({"ok": True, "archive": str(arc)})
+
+                if path == "/api/kits/unpack":
+                    unpacked = viewer.companion.kits.unpack_all(force=bool(body.get("force", False)))
+                    viewer.companion.kits.reload()
+                    return self._send_json({"ok": True, "unpacked": unpacked})
+
+                if path == "/api/kits/reload":
+                    kits = viewer.companion.kits.reload()
+                    return self._send_json({"ok": True, "kits": kits})
+
+                if path == "/api/kits/test":
+                    res = viewer.companion.kits.test_kit(
+                        str(body.get("kind", "engram")),
+                        str(body.get("id", "")),
+                        str(body.get("arg", "test")),
+                        viewer.companion._hook_context(),
+                    )
+                    if res.get("ok") and res.get("reply"):
+                        viewer.companion.speak_line(
+                            str(res["reply"]),
+                            mood=str(res.get("mood", "happy")),
+                            animation=res.get("animation"),
+                        )
+                    return self._send_json(res)
+
+                # ── Tasks, Decisions, Mikoshi, Policy, T3 ───────
                 if path == "/api/tasks":
                     objective = str(body.get("objective", "")).strip()
                     if not objective:
@@ -326,8 +426,7 @@ def _make_handler(viewer: ViewerServer):
                     return self._send_json({"ok": True, **created})
 
                 if path == "/api/tasks/dispatch":
-                    task_id = str(body.get("task_id", "")).strip()
-                    res = viewer.companion.orchestrator.dispatch_task(task_id, explicit_user_dispatch=True)
+                    res = viewer.companion.orchestrator.dispatch_task(str(body.get("task_id", "")), explicit_user_dispatch=True)
                     return self._send_json({"ok": True, **res})
 
                 if path == "/api/decisions/answer":
@@ -349,43 +448,34 @@ def _make_handler(viewer: ViewerServer):
                     return self._send_json({"ok": True, "memory": mem})
 
                 if path == "/api/memories/delete":
-                    deleted = viewer.companion.store.delete_memory(str(body.get("id", "")))
-                    return self._send_json({"ok": deleted})
+                    return self._send_json({"ok": viewer.companion.store.delete_memory(str(body.get("id", "")))})
 
                 if path == "/api/engrams/toggle":
-                    updated = viewer.companion.store.set_engram_enabled(
-                        str(body.get("id", "")),
-                        bool(body.get("enabled", True)),
-                    )
+                    updated = viewer.companion.kits.set_kit_flags("engram", str(body.get("id", "")), enabled=bool(body.get("enabled", True)))
                     return self._send_json({"ok": updated is not None, "engram": updated})
 
                 if path == "/api/policy":
                     policy = viewer.companion.store.update_policy(body)
-                    viewer.companion.store.record_audit("blackwall.policy", "updated", f"Policy updated: {policy['autonomy_level']}")
+                    viewer.companion.store.record_audit("blackwall.policy", "updated", f"Policy: {policy['autonomy_level']}")
                     return self._send_json({"ok": True, "policy": policy})
 
                 if path == "/api/t3/start":
-                    res = viewer.companion.t3.start_thread(
-                        project=body.get("project") or None,
-                        message=str(body.get("message", "")),
-                        title=body.get("title") or None,
-                        provider=body.get("provider") or None,
-                        model=body.get("model") or None,
+                    viewer.companion.trigger_animation("t3_hack", mood="mischievous")
+                    return self._send_json(
+                        viewer.companion.t3.start_thread(
+                            project=body.get("project") or None,
+                            message=str(body.get("message", "")),
+                            title=body.get("title") or None,
+                            provider=body.get("provider") or None,
+                            model=body.get("model") or None,
+                        )
                     )
-                    return self._send_json(res)
 
                 if path == "/api/t3/send":
-                    res = viewer.companion.t3.send_message(
-                        str(body.get("thread_id", "")),
-                        str(body.get("message", "")),
+                    viewer.companion.trigger_animation("t3_hack", mood="mischievous")
+                    return self._send_json(
+                        viewer.companion.t3.send_message(str(body.get("thread_id", "")), str(body.get("message", "")))
                     )
-                    return self._send_json(res)
-
-                if path == "/api/avatar/mood":
-                    mood = str(body.get("mood", "neutral"))
-                    state = str(body.get("state", "completed"))
-                    viewer.companion.set_avatar_state(state, mood=mood)
-                    return self._send_json({"ok": True})
 
                 return self._send_json({"ok": False, "error": f"Unknown endpoint: {path}"}, status=404)
             except Exception as exc:

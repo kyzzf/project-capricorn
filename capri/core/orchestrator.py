@@ -19,10 +19,24 @@ TASK_STATES = (
 class CapriOrchestrator:
     """Manages CAPRI's cognitive task lifecycle and dispatches authorized work to T3 Code."""
 
-    def __init__(self, store: CapriStore, t3_bridge: Any | None = None, default_project: str | None = None):
+    def __init__(
+        self,
+        store: CapriStore,
+        t3_bridge: Any | None = None,
+        default_project: str | None = None,
+        engrams_provider: Any | None = None,
+    ):
         self.store = store
         self.t3 = t3_bridge
         self.default_project = default_project or "."
+        self._engrams_provider = engrams_provider
+
+    def _get_engrams(self) -> list[dict[str, Any]]:
+        if callable(self._engrams_provider):
+            loaded = self._engrams_provider()
+            if loaded:
+                return loaded
+        return self.store.list_engrams()
 
     def create_task(
         self,
@@ -35,7 +49,7 @@ class CapriOrchestrator:
         target_project = project_path or self.default_project
         all_memories = self.store.list_memories()
         relevant = select_relevant_memories(all_memories, objective, scope_id=target_project)
-        engrams = self.store.list_engrams()
+        engrams = self._get_engrams()
         routing = extract_agent_routing_hints(objective)
 
         result = synthesize(
@@ -146,7 +160,7 @@ class CapriOrchestrator:
             if not pending_for_task:
                 resynth = synthesize(
                     request=task["objective"],
-                    engrams=self.store.list_engrams(),
+                    engrams=self._get_engrams(),
                     memories=select_relevant_memories(self.store.list_memories(), task["objective"], task.get("project_path")),
                     project_path=task.get("project_path"),
                     user_decisions=resolved_for_task,

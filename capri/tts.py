@@ -1,11 +1,4 @@
-"""CAPRI's Voice — 100% local free Text-to-Speech with automatic fallback chain.
-
-Backends:
-  kokoro  -> Kokoro-82M ONNX (100% local, free, neural CPU voices, auto-downloads ~80MB once)
-  system  -> Built-in OS voice (macOS `say`, Windows SAPI, Linux `espeak-ng`) — zero downloads, offline
-  sovits  -> Local GPT-SoVITS voice cloning API (from rayenfeng/riko_project)
-  edge    -> Free Microsoft Edge neural voices (no API key, requires internet + `edge-tts`)
-"""
+"""CAPRI's Voice — 100% local free TTS with Kokoro multi-voice blending (for authentic Capri timbre) + automatic fallback."""
 from __future__ import annotations
 
 import asyncio
@@ -17,6 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import requests
 import soundfile as sf
 
@@ -64,6 +58,24 @@ def _ensure_kokoro(cfg: dict[str, Any]):
     return _kokoro_instance
 
 
+def _resolve_kokoro_voice(kokoro: Any, kcfg: dict[str, Any]) -> Any:
+    """Support either a single voice name OR a data-driven linear blend dict from config/character.yaml."""
+    blend = kcfg.get("voice_blend")
+    if isinstance(blend, dict) and blend:
+        available = set(kokoro.get_voices())
+        acc: np.ndarray | None = None
+        total_w = 0.0
+        for name, weight in blend.items():
+            if name in available and float(weight) > 0:
+                vec = kokoro.get_voice_style(name)
+                w = float(weight)
+                acc = (vec * w) if acc is None else (acc + vec * w)
+                total_w += w
+        if acc is not None and total_w > 0:
+            return (acc / total_w).astype(np.float32)
+    return str(kcfg.get("voice", "af_bella"))
+
+
 def check(cfg: dict[str, Any]) -> dict[str, Any]:
     backend = str(cfg.get("tts", "kokoro")).lower()
     if backend == "kokoro":
@@ -71,10 +83,12 @@ def check(cfg: dict[str, Any]) -> dict[str, Any]:
         model_path = resolve_path(kcfg.get("model_path", "models/kokoro/kokoro-v1.0.onnx"))
         voices_path = resolve_path(kcfg.get("voices_path", "models/kokoro/voices-v1.0.bin"))
         ready = model_path.exists() and voices_path.exists()
+        blend = kcfg.get("voice_blend")
+        label = "+".join(blend.keys()) if isinstance(blend, dict) and blend else str(kcfg.get("voice", "af_bella"))
         detail = (
-            f"Kokoro-82M ONNX ready ({kcfg.get('voice', 'af_heart')})"
+            f"Kokoro-82M ONNX ready ({label}, speed {kcfg.get('speed', 1.13)})"
             if ready
-            else "Kokoro-82M ONNX (will auto-download ~80MB on first speech; falls back to system TTS if offline)"
+            else "Kokoro-82M ONNX (auto-downloads ~80MB once; falls back to system TTS if offline)"
         )
         return {"ok": True, "backend": "kokoro", "ready": ready, "detail": detail}
 
@@ -90,28 +104,21 @@ def check(cfg: dict[str, Any]) -> dict[str, Any]:
             requests.head(scfg["url"], timeout=2)
             return {"ok": True, "backend": "sovits", "ready": True, "detail": f"GPT-SoVITS running at {scfg['url']}"}
         except requests.RequestException:
-            return {
-                "ok": False,
-                "backend": "sovits",
-                "ready": False,
-                "detail": f"GPT-SoVITS not reachable at {scfg['url']} (fallback: {cfg.get('tts_fallback', 'system')})",
-            }
+            return {"ok": False, "backend": "sovits", "ready": False, "detail": f"GPT-SoVITS unreachable at {scfg['url']}"}
 
     if backend == "edge":
         try:
             import edge_tts  # noqa: F401
             return {"ok": True, "backend": "edge", "ready": True, "detail": f"Edge Neural TTS ({cfg.get('edge', {}).get('voice', 'en-US-AnaNeural')})"}
         except ImportError:
-            return {"ok": False, "backend": "edge", "ready": False, "detail": "edge-tts not installed (run `uv sync --extra edge`)."}
+            return {"ok": False, "backend": "edge", "ready": False, "detail": "edge-tts not installed (`uv sync --extra edge`)."}
 
     return {"ok": False, "backend": backend, "ready": False, "detail": f"Unknown TTS backend: {backend}"}
 
 
 def speak(text: str, cfg: dict[str, Any], output_path: Path | None = None) -> dict[str, Any]:
-    """Synthesize `text` to a clean WAV file. Falls back cleanly so CAPRI always speaks."""
-    cleaned = _sanitize_for_speech(text)
-    if not cleaned:
-        cleaned = "Ready."
+    """Synthesize `text` to a clean WAV file with automatic fallback."""
+    cleaned = _sanitize_for_speech(text) or "Heya."
     target = output_path or VOICE_FILE
     target.parent.mkdir(parents=True, exist_ok=True)
 
@@ -140,8 +147,7 @@ def speak(text: str, cfg: dict[str, Any], output_path: Path | None = None) -> di
 
 
 def _sanitize_for_speech(text: str) -> str:
-    # Keep spoken text natural: strip markdown backticks/asterisks and collapse whitespace
-    cleaned = text.replace("`", "").replace("*", "").replace("#", "")
+    cleaned = text.replace("`", "").replace("*", "").replace("#", "").replace("~", "")
     return " ".join(cleaned.split()).strip()
 
 
@@ -149,10 +155,11 @@ def _render_backend(backend: str, text: str, cfg: dict[str, Any], target: Path) 
     if backend == "kokoro":
         kokoro = _ensure_kokoro(cfg)
         kcfg = cfg.get("kokoro", {})
+        voice_style = _resolve_kokoro_voice(kokoro, kcfg)
         samples, sr = kokoro.create(
             text,
-            voice=str(kcfg.get("voice", "af_heart")),
-            speed=float(kcfg.get("speed", 1.05)),
+            voice=voice_style,
+            speed=float(kcfg.get("speed", 1.13)),
             lang=str(kcfg.get("lang", "en-us")),
         )
         sf.write(target, samples, sr, format="WAV")
@@ -183,8 +190,7 @@ def _render_backend(backend: str, text: str, cfg: dict[str, Any], target: Path) 
             mp3_path = Path(tmp.name)
         try:
             async def _gen():
-                comm = edge_tts.Communicate(text, voice)
-                await comm.save(str(mp3_path))
+                await edge_tts.Communicate(text, voice).save(str(mp3_path))
             asyncio.run(_gen())
             ffmpeg = shutil.which("ffmpeg")
             if ffmpeg:
@@ -217,11 +223,9 @@ def _render_system_tts(text: str, scfg: dict[str, Any], target: Path) -> float:
             aiff_path = Path(tmp.name)
         try:
             voice = str(scfg.get("macos_voice", "Samantha"))
-            rate = str(scfg.get("macos_rate", 195))
-            cmd = [say, "-v", voice, "-r", rate, "-o", str(aiff_path), text]
-            proc = subprocess.run(cmd, capture_output=True, text=True)
+            rate = str(scfg.get("macos_rate", 205))
+            proc = subprocess.run([say, "-v", voice, "-r", rate, "-o", str(aiff_path), text], capture_output=True, text=True)
             if proc.returncode != 0:
-                # Retry with default system voice if named voice isn't installed
                 subprocess.run([say, "-r", rate, "-o", str(aiff_path), text], check=True, capture_output=True)
             if afconvert:
                 subprocess.run(
@@ -242,19 +246,16 @@ def _render_system_tts(text: str, scfg: dict[str, Any], target: Path) -> float:
         ps_script = (
             "Add-Type -AssemblyName System.Speech; "
             "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-            f"$s.Rate = {rate}; "
-            f"$s.SetOutputToWaveFile('{str(target)}'); "
-            f"$s.Speak('{escaped}'); "
-            "$s.Dispose();"
+            f"$s.Rate = {rate}; $s.SetOutputToWaveFile('{str(target)}'); "
+            f"$s.Speak('{escaped}'); $s.Dispose();"
         )
         subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], check=True, capture_output=True)
         return float(sf.info(target).duration)
 
-    # Linux / BSD
     espeak = shutil.which("espeak-ng") or shutil.which("espeak")
     if espeak:
         voice = str(scfg.get("linux_voice", "en+f3"))
         subprocess.run([espeak, "-v", voice, "-w", str(target), text], check=True, capture_output=True)
         return float(sf.info(target).duration)
 
-    raise RuntimeError("No system TTS engine found (macOS say, Windows SAPI, or Linux espeak-ng).")
+    raise RuntimeError("No system TTS engine found.")
