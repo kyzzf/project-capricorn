@@ -1,0 +1,905 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CAPRI — Project Capricorn</title>
+  <link rel="icon" href="data:,">
+  <style>
+    :root {
+      --bg: #0a0d14;
+      --panel: rgba(14, 18, 28, 0.86);
+      --panel-solid: #101521;
+      --border: rgba(120, 170, 255, 0.22);
+      --text: #eef3ff;
+      --muted: #93a3c0;
+      --accent: #38e8ff;
+      --accent-2: #ff4d8d;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --err: #f87171;
+      --radius: 14px;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: var(--font);
+      color: var(--text);
+      background: radial-gradient(circle at 50% 30%, #162038 0%, #090c13 72%);
+      user-select: none;
+    }
+    body.stage-light { background: #ffffff; color: #1b2230; }
+    body.stage-transparent { background: transparent !important; }
+    body.stage-chroma { background: #00ff00 !important; }
+
+    canvas { display: block; width: 100%; height: 100%; }
+
+    /* Audio unlock overlay */
+    #start-gate {
+      position: fixed; inset: 0; z-index: 50;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+      background: rgba(8, 11, 18, 0.72); backdrop-filter: blur(8px);
+      cursor: pointer; transition: opacity 0.25s ease;
+    }
+    #start-gate.hidden { opacity: 0; pointer-events: none; }
+    #start-gate .badge {
+      padding: 12px 24px; border-radius: 999px;
+      background: linear-gradient(135deg, rgba(56, 232, 255, 0.18), rgba(255, 77, 141, 0.18));
+      border: 1px solid rgba(56, 232, 255, 0.55);
+      color: #fff; font-size: 15px; font-weight: 600; letter-spacing: 0.04em;
+      box-shadow: 0 0 28px rgba(56, 232, 255, 0.25);
+    }
+    #start-gate .hint { font-size: 12px; color: var(--muted); }
+
+    /* Top HUD pill */
+    #hud-top {
+      position: fixed; top: 14px; left: 14px; right: 14px; z-index: 20;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      pointer-events: none;
+    }
+    .pill {
+      pointer-events: auto;
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 7px 13px; border-radius: 999px;
+      background: var(--panel); border: 1px solid var(--border);
+      backdrop-filter: blur(12px); color: var(--text); font-size: 12px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+    .dot.listening { background: var(--accent-2); box-shadow: 0 0 12px var(--accent-2); animation: pulse 1s infinite; }
+    .dot.thinking, .dot.synthesizing { background: var(--warn); box-shadow: 0 0 10px var(--warn); animation: pulse 0.9s infinite; }
+    .dot.executing, .dot.dispatching { background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+    .dot.warning, .dot.awaiting_input { background: var(--warn); }
+    .dot.error { background: var(--err); box-shadow: 0 0 10px var(--err); }
+    @keyframes pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.35); opacity: 0.55; } }
+
+    .hud-actions { display: flex; gap: 6px; pointer-events: auto; }
+    .icon-btn {
+      border: 1px solid var(--border); background: var(--panel); color: var(--text);
+      backdrop-filter: blur(12px); border-radius: 10px; padding: 6px 10px;
+      font-size: 12px; cursor: pointer; transition: border-color 0.15s, background 0.15s;
+    }
+    .icon-btn:hover { border-color: var(--accent); background: rgba(56, 232, 255, 0.14); }
+    .icon-btn.active { border-color: var(--accent-2); background: rgba(255, 77, 141, 0.22); }
+
+    /* Subtitle bubble & dock */
+    #hud-bottom {
+      position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+      width: min(640px, calc(100vw - 28px)); z-index: 20;
+      display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+    }
+    #subtitle {
+      pointer-events: auto;
+      padding: 10px 16px; border-radius: var(--radius);
+      background: var(--panel); border: 1px solid var(--border);
+      backdrop-filter: blur(14px); color: var(--text);
+      font-size: 13.5px; line-height: 1.45; text-align: center;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+      user-select: text;
+    }
+    #dock {
+      pointer-events: auto;
+      display: flex; align-items: center; gap: 8px;
+      padding: 8px; border-radius: var(--radius);
+      background: var(--panel); border: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+    }
+    #mic-btn {
+      flex: 0 0 auto; width: 40px; height: 40px; border-radius: 11px;
+      border: 1px solid rgba(56, 232, 255, 0.45);
+      background: rgba(56, 232, 255, 0.12); color: var(--text);
+      font-size: 16px; cursor: pointer; display: grid; place-items: center;
+    }
+    #mic-btn.recording {
+      border-color: var(--accent-2); background: rgba(255, 77, 141, 0.32);
+      animation: pulse 0.9s infinite;
+    }
+    #chat-input {
+      flex: 1; min-width: 0; height: 40px; padding: 0 12px;
+      border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(5, 8, 14, 0.6); color: #fff; font-size: 13.5px; outline: none;
+    }
+    #chat-input:focus { border-color: var(--accent); }
+    #send-btn {
+      height: 40px; padding: 0 15px; border-radius: 10px; border: 0;
+      background: linear-gradient(135deg, #27d7ff, #5b7bff); color: #06101b;
+      font-weight: 700; font-size: 13px; cursor: pointer;
+    }
+
+    /* Collapsible Relic Console Drawer */
+    #drawer {
+      position: fixed; top: 14px; right: 14px; bottom: 14px; width: min(460px, calc(100vw - 28px));
+      z-index: 40; display: flex; flex-direction: column;
+      background: var(--panel-solid); border: 1px solid var(--border);
+      border-radius: 16px; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.6);
+      transform: translateX(calc(100% + 28px)); transition: transform 0.22s ease;
+      overflow: hidden; user-select: text;
+    }
+    #drawer.open { transform: translateX(0); }
+    .drawer-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 12px 14px; border-bottom: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.02);
+    }
+    .drawer-title { font-size: 13px; font-weight: 700; letter-spacing: 0.06em; color: var(--accent); }
+    .tabs {
+      display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 10px;
+      border-bottom: 1px solid var(--border); background: rgba(0, 0, 0, 0.22);
+    }
+    .tab-btn {
+      padding: 5px 9px; border-radius: 8px; border: 1px solid transparent;
+      background: transparent; color: var(--muted); font-size: 11.5px; cursor: pointer;
+    }
+    .tab-btn.active { background: rgba(56, 232, 255, 0.14); border-color: rgba(56, 232, 255, 0.45); color: #fff; }
+    .drawer-body { flex: 1; overflow-y: auto; padding: 12px 14px; font-size: 12.5px; }
+
+    .card {
+      padding: 10px 12px; border-radius: 11px; margin-bottom: 10px;
+      background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .card h4 { margin: 0 0 6px; font-size: 12.5px; color: #fff; }
+    .meta { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+    .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+    .chip {
+      padding: 4px 8px; border-radius: 999px; font-size: 11px;
+      border: 1px solid var(--border); background: rgba(56, 232, 255, 0.08);
+      color: var(--text); cursor: pointer;
+    }
+    .chip:hover { border-color: var(--accent); }
+    .btn-sm {
+      padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border);
+      background: rgba(56, 232, 255, 0.14); color: #fff; font-size: 11.5px; cursor: pointer;
+    }
+    .btn-sm.danger { background: rgba(248, 113, 113, 0.18); border-color: rgba(248, 113, 113, 0.5); }
+    .field {
+      width: 100%; padding: 7px 10px; border-radius: 8px; margin-top: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(0, 0, 0, 0.35);
+      color: #fff; font-size: 12px; font-family: var(--font);
+    }
+    textarea.field { min-height: 62px; resize: vertical; }
+    .msg { padding: 7px 10px; border-radius: 9px; margin-bottom: 6px; line-height: 1.4; }
+    .msg.user { background: rgba(91, 123, 255, 0.18); border: 1px solid rgba(91, 123, 255, 0.3); }
+    .msg.assistant { background: rgba(56, 232, 255, 0.1); border: 1px solid rgba(56, 232, 255, 0.25); }
+    .status-tag {
+      display: inline-block; padding: 2px 6px; border-radius: 6px; font-size: 10.5px;
+      font-family: var(--mono); background: rgba(255, 255, 255, 0.09); color: var(--accent);
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.179.1/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.179.1/examples/jsm/",
+        "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.4.1/lib/three-vrm.module.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="start-gate">
+    <div class="badge" id="start-label">Loading CAPRI 3D Avatar...</div>
+    <div class="hint">Click once to unlock browser voice &amp; lip-sync · Press Cmd/Ctrl+Shift+K for Relic Console</div>
+  </div>
+
+  <div id="hud-top">
+    <div class="pill">
+      <span class="dot" id="state-dot"></span>
+      <strong id="capri-name">CAPRI</strong>
+      <span id="state-label" class="meta">dormant</span>
+      <span>·</span>
+      <span id="mood-label" class="meta">relaxed</span>
+      <span>·</span>
+      <span id="t3-pill" class="meta">T3: checking</span>
+    </div>
+    <div class="hud-actions">
+      <button class="icon-btn" id="stage-btn" title="Switch Stage Background">Stage</button>
+      <button class="icon-btn" id="mute-btn" title="Toggle Spoken Replies">Voice: ON</button>
+      <button class="icon-btn" id="drawer-btn" title="Relic Console (Cmd/Ctrl+Shift+K)">Console</button>
+    </div>
+  </div>
+
+  <div id="hud-bottom">
+    <div id="subtitle">CAPRI initializing...</div>
+    <div id="dock">
+      <button id="mic-btn" title="Click to record voice (local Faster-Whisper)">🎙️</button>
+      <input id="chat-input" type="text" placeholder="Talk or type to CAPRI... (try /capri status or /t3 threads)" autocomplete="off">
+      <button id="send-btn">Send</button>
+    </div>
+  </div>
+
+  <aside id="drawer">
+    <div class="drawer-head">
+      <span class="drawer-title">CAPRI // RELIC CONSOLE</span>
+      <button class="icon-btn" id="close-drawer">✕</button>
+    </div>
+    <div class="tabs" id="drawer-tabs">
+      <button class="tab-btn active" data-tab="companion">Companion</button>
+      <button class="tab-btn" data-tab="t3">T3 Code</button>
+      <button class="tab-btn" data-tab="queue">Queue</button>
+      <button class="tab-btn" data-tab="mikoshi">Mikoshi</button>
+      <button class="tab-btn" data-tab="engrams">Engrams</button>
+      <button class="tab-btn" data-tab="blackwall">Blackwall</button>
+    </div>
+    <div class="drawer-body" id="drawer-body"></div>
+  </aside>
+
+  <audio id="voice" crossorigin="anonymous"></audio>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+
+    // ── Stage & URL parameters ────────────────────────────────
+    const params = new URLSearchParams(location.search);
+    const STAGES = ['cyber', 'light', 'transparent', 'chroma'];
+    let stageIndex = params.get('overlay') === '1' ? 2 : 0;
+    let voiceEnabled = true;
+    let activeTab = 'companion';
+    let lastState = null;
+    let currentMood = 'relaxed';
+    let currentBehavioralState = 'dormant';
+    let pointerX = 0, pointerY = 0;
+
+    // ── Three.js Scene with Alpha Support (for --overlay) ─────
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setClearColor(0x000000, 0);
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(28, innerWidth / innerHeight, 0.1, 20);
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, Math.PI * 0.92);
+    keyLight.position.set(1.2, 1.5, 1.4);
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x38e8ff, 1.15);
+    rimLight.position.set(-1.4, 1.2, -1.2);
+    scene.add(rimLight);
+
+    const ambient = new THREE.AmbientLight(0xdce8ff, 0.55);
+    scene.add(ambient);
+
+    function applyStage(name) {
+      document.body.classList.remove('stage-light', 'stage-transparent', 'stage-chroma');
+      if (name === 'light') {
+        document.body.classList.add('stage-light');
+        rimLight.intensity = 0.25;
+      } else if (name === 'transparent') {
+        document.body.classList.add('stage-transparent');
+        rimLight.intensity = 0.9;
+      } else if (name === 'chroma') {
+        document.body.classList.add('stage-chroma');
+        rimLight.intensity = 0.2;
+      } else {
+        rimLight.intensity = 1.15;
+      }
+      document.getElementById('stage-btn').textContent = `Stage: ${name}`;
+    }
+    applyStage(STAGES[stageIndex]);
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+    addEventListener('pointermove', (e) => {
+      pointerX = (e.clientX / innerWidth) * 2 - 1;
+      pointerY = -(e.clientY / innerHeight) * 2 + 1;
+    });
+
+    // ── Load 3D VRM Avatar ────────────────────────────────────
+    const loader = new GLTFLoader();
+    loader.register((parser) => new VRMLoaderPlugin(parser));
+    const gltf = await loader.loadAsync('/avatar.vrm');
+    const vrm = gltf.userData.vrm;
+    VRMUtils.rotateVRM0(vrm);
+    scene.add(vrm.scene);
+
+    // Relaxed natural arms pose (handles both VRM 0.x and VRM 1.0)
+    const armSign = vrm.meta?.metaVersion === '0' ? -1 : 1;
+    const leftUpper = vrm.humanoid?.getNormalizedBoneNode('leftUpperArm');
+    const rightUpper = vrm.humanoid?.getNormalizedBoneNode('rightUpperArm');
+    const leftLower = vrm.humanoid?.getNormalizedBoneNode('leftLowerArm');
+    const rightLower = vrm.humanoid?.getNormalizedBoneNode('rightLowerArm');
+    const spineNode = vrm.humanoid?.getNormalizedBoneNode('spine');
+    const headNode = vrm.humanoid?.getNormalizedBoneNode('head');
+    if (leftUpper) leftUpper.rotation.z = -1.25 * armSign;
+    if (rightUpper) rightUpper.rotation.z = 1.25 * armSign;
+    if (leftLower) leftLower.rotation.y = 0.14 * armSign;
+    if (rightLower) rightLower.rotation.y = -0.14 * armSign;
+
+    const headY = headNode ? headNode.getWorldPosition(new THREE.Vector3()).y : 1.45;
+    camera.position.set(0, headY * 0.96, headY * 1.32);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, headY * 0.90, 0);
+    controls.minDistance = 0.45;
+    controls.maxDistance = 4.5;
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+
+    // ── Multi-Viseme Audio Lip-Sync ───────────────────────────
+    const voice = document.getElementById('voice');
+    const audioCtx = new AudioContext();
+    const analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 512;
+    audioCtx.createMediaElementSource(voice).connect(analyser);
+    analyser.connect(audioCtx.destination);
+    const timeSamples = new Float32Array(analyser.fftSize);
+    const freqBins = new Uint8Array(analyser.frequencyBinCount);
+
+    function analyzeSpeech() {
+      analyser.getFloatTimeDomainData(timeSamples);
+      let sum = 0;
+      for (const s of timeSamples) sum += s * s;
+      const rms = Math.sqrt(sum / timeSamples.length);
+
+      analyser.getByteFrequencyData(freqBins);
+      const avg = (from, to) => {
+        let acc = 0;
+        for (let i = from; i < to && i < freqBins.length; i++) acc += freqBins[i];
+        return acc / Math.max(1, (to - from) * 255);
+      };
+      return {
+        rms,
+        low: avg(2, 12),    // oh / ou
+        mid: avg(12, 36),   // aa
+        high: avg(36, 90),  // ih / ee
+      };
+    }
+
+    const MOOD_MAP = {
+      neutral: {},
+      happy: { happy: 0.72 },
+      relaxed: { relaxed: 0.65 },
+      thinking: { relaxed: 0.25 },
+      surprised: { surprised: 0.72 },
+      angry: { angry: 0.68 },
+      sad: { sad: 0.65 },
+    };
+    const STATE_RIM_COLORS = {
+      dormant: 0x38e8ff,
+      listening: 0xff4d8d,
+      thinking: 0xfbbf24,
+      synthesizing: 0xc084fc,
+      awaiting_input: 0xfbbf24,
+      dispatching: 0x34d399,
+      executing: 0x34d399,
+      warning: 0xf59e0b,
+      completed: 0x38e8ff,
+      error: 0xf87171,
+    };
+
+    function applyHudState(avatar) {
+      if (!avatar) return;
+      currentBehavioralState = avatar.behavioral_state || 'dormant';
+      currentMood = avatar.mood || 'neutral';
+      document.getElementById('state-label').textContent = currentBehavioralState;
+      document.getElementById('mood-label').textContent = currentMood;
+      const dot = document.getElementById('state-dot');
+      dot.className = `dot ${currentBehavioralState}`;
+      if (avatar.subtitle) {
+        document.getElementById('subtitle').textContent = avatar.subtitle;
+      }
+      const hex = STATE_RIM_COLORS[currentBehavioralState] ?? 0x38e8ff;
+      rimLight.color.setHex(hex);
+    }
+
+    // ── Polling /next for audio clips + live avatar state ─────
+    voice.onended = voice.onerror = () => fetch('/done', { method: 'POST' }).catch(() => {});
+
+    async function pollNext() {
+      try {
+        const data = await (await fetch('/next')).json();
+        if (data.avatar) applyHudState(data.avatar);
+        if (data.mood) currentMood = data.mood;
+        if (data.subtitle) document.getElementById('subtitle').textContent = data.subtitle;
+        if (data.audio && voiceEnabled) {
+          voice.src = data.audio;
+          await voice.play();
+        } else if (data.audio && !voiceEnabled) {
+          fetch('/done', { method: 'POST' }).catch(() => {});
+        }
+      } catch { /* server busy */ }
+    }
+
+    const startGate = document.getElementById('start-gate');
+    document.getElementById('start-label').textContent = 'Click to wake CAPRI';
+    startGate.onclick = () => {
+      startGate.classList.add('hidden');
+      audioCtx.resume();
+      setInterval(pollNext, 250);
+      refreshState();
+    };
+
+    // ── Browser Push-to-Talk Mic (pure PCM16 WAV -> /api/voice) ─
+    const micBtn = document.getElementById('mic-btn');
+    let recording = false;
+    let micStream = null, micCtx = null, micNode = null, pcmChunks = [];
+
+    function encodeWav16k(chunks, inputRate) {
+      const total = chunks.reduce((n, c) => n + c.length, 0);
+      const merged = new Float32Array(total);
+      let off = 0;
+      for (const c of chunks) { merged.set(c, off); off += c.length; }
+      const targetRate = 16000;
+      const ratio = inputRate / targetRate;
+      const outLen = Math.floor(merged.length / ratio);
+      const resampled = new Int16Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        const s = Math.max(-1, Math.min(1, merged[Math.floor(i * ratio)] || 0));
+        resampled[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      }
+      const buf = new ArrayBuffer(44 + resampled.length * 2);
+      const view = new DataView(buf);
+      const writeStr = (o, str) => { for (let i = 0; i < str.length; i++) view.setUint8(o + i, str.charCodeAt(i)); };
+      writeStr(0, 'RIFF'); view.setUint32(4, 36 + resampled.length * 2, true);
+      writeStr(8, 'WAVE'); writeStr(12, 'fmt '); view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+      view.setUint32(24, targetRate, true); view.setUint32(28, targetRate * 2, true);
+      view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+      writeStr(36, 'data'); view.setUint32(40, resampled.length * 2, true);
+      new Int16Array(buf, 44).set(resampled);
+      return new Blob([buf], { type: 'audio/wav' });
+    }
+
+    micBtn.onclick = async () => {
+      audioCtx.resume();
+      if (!recording) {
+        try {
+          micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          micCtx = new AudioContext();
+          const src = micCtx.createMediaStreamSource(micStream);
+          micNode = micCtx.createScriptProcessor(4096, 1, 1);
+          pcmChunks = [];
+          micNode.onaudioprocess = (ev) => pcmChunks.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
+          src.connect(micNode);
+          micNode.connect(micCtx.destination);
+          recording = true;
+          micBtn.classList.add('recording');
+          micBtn.textContent = '⏹️';
+          document.getElementById('subtitle').textContent = 'Listening... click stop when done.';
+        } catch (err) {
+          document.getElementById('subtitle').textContent = `Mic blocked: ${err.message}`;
+        }
+      } else {
+        recording = false;
+        micBtn.classList.remove('recording');
+        micBtn.textContent = '🎙️';
+        const rate = micCtx.sampleRate;
+        micNode.disconnect();
+        micStream.getTracks().forEach((t) => t.stop());
+        micCtx.close();
+        const wavBlob = encodeWav16k(pcmChunks, rate);
+        document.getElementById('subtitle').textContent = 'Transcribing locally...';
+        const res = await (await fetch('/api/voice', { method: 'POST', body: wavBlob })).json();
+        if (!res.ok) document.getElementById('subtitle').textContent = res.error || 'Voice error';
+        await refreshState();
+      }
+    };
+
+    // ── Chat input ────────────────────────────────────────────
+    const chatInput = document.getElementById('chat-input');
+    async function sendChat(textOverride) {
+      const text = (textOverride ?? chatInput.value).trim();
+      if (!text) return;
+      if (textOverride === undefined) chatInput.value = '';
+      audioCtx.resume();
+      document.getElementById('subtitle').textContent = 'Thinking...';
+      await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, speak: voiceEnabled }),
+      });
+      await refreshState();
+    }
+    document.getElementById('send-btn').onclick = () => sendChat();
+    chatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendChat(); });
+
+    // ── HUD & Drawer controls ─────────────────────────────────
+    const drawer = document.getElementById('drawer');
+    const toggleDrawer = () => { drawer.classList.toggle('open'); if (drawer.classList.contains('open')) refreshState(); };
+    document.getElementById('drawer-btn').onclick = toggleDrawer;
+    document.getElementById('close-drawer').onclick = toggleDrawer;
+    document.getElementById('stage-btn').onclick = () => {
+      stageIndex = (stageIndex + 1) % STAGES.length;
+      applyStage(STAGES[stageIndex]);
+    };
+    document.getElementById('mute-btn').onclick = (e) => {
+      voiceEnabled = !voiceEnabled;
+      e.target.textContent = `Voice: ${voiceEnabled ? 'ON' : 'OFF'}`;
+      e.target.classList.toggle('active', !voiceEnabled);
+    };
+    addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        toggleDrawer();
+      }
+    });
+
+    document.getElementById('drawer-tabs').onclick = (e) => {
+      const btn = e.target.closest('.tab-btn');
+      if (!btn) return;
+      activeTab = btn.dataset.tab;
+      document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      renderDrawer();
+    };
+
+    // ── API & Drawer Rendering ────────────────────────────────
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    let cachedT3Threads = null;
+    let cachedT3ThreadDetail = null;
+
+    async function refreshState() {
+      try {
+        lastState = await (await fetch('/api/state')).json();
+        document.getElementById('capri-name').textContent = lastState.name || 'CAPRI';
+        document.getElementById('t3-pill').textContent = lastState.t3_available ? 'T3: linked' : 'T3: offline';
+        applyHudState(lastState.avatar);
+        if (drawer.classList.contains('open')) renderDrawer();
+      } catch { /* ignore */ }
+    }
+
+    async function loadT3Threads(project = '') {
+      const q = project ? `?project=${encodeURIComponent(project)}` : '';
+      cachedT3Threads = await (await fetch(`/api/t3/threads${q}`)).json();
+      renderDrawer();
+    }
+
+    function renderDrawer() {
+      const body = document.getElementById('drawer-body');
+      if (!lastState) { body.innerHTML = '<div class="meta">Loading state...</div>'; return; }
+
+      if (activeTab === 'companion') {
+        const msgs = (lastState.messages || []).slice(-16).map((m) =>
+          `<div class="msg ${m.role}"><div class="meta">${esc(m.role)} · ${esc(m.mood)}</div><div>${esc(m.content)}</div></div>`
+        ).join('') || '<div class="meta">No messages yet. Say hi to CAPRI!</div>';
+        body.innerHTML = `
+          <div class="card">
+            <h4>Quick Directives</h4>
+            <div class="row">
+              <button class="chip" data-cmd="/capri status">/capri status</button>
+              <button class="chip" data-cmd="/t3 threads">/t3 threads</button>
+              <button class="chip" data-cmd="/capri queue">/capri queue</button>
+              <button class="chip" data-cmd="/capri decisions">/capri decisions</button>
+              <button class="chip" data-cmd="/capri memory">/capri memory</button>
+            </div>
+            <div class="meta" style="margin-top:8px">
+              Brain: ${esc(lastState.config_summary.llm_provider)} (${esc(lastState.config_summary.model)}) ·
+              Ears: ${esc(lastState.config_summary.asr)} · Voice: ${esc(lastState.config_summary.tts)}
+            </div>
+          </div>
+          <div class="card"><h4>Conversation</h4>${msgs}</div>
+        `;
+        body.querySelectorAll('[data-cmd]').forEach((el) => { el.onclick = () => sendChat(el.dataset.cmd); });
+        return;
+      }
+
+      if (activeTab === 't3') {
+        const threadListHtml = cachedT3Threads
+          ? (cachedT3Threads.ok
+              ? (cachedT3Threads.threads || []).map((t) => `
+                  <div class="card">
+                    <h4>${esc(t.title || t.thread_id)}</h4>
+                    <div class="meta"><span class="status-tag">${esc(t.status)}</span> ${esc(t.provider || '')} ${esc(t.model || '')}</div>
+                    <div class="row">
+                      <button class="btn-sm" data-t3-show="${esc(t.thread_id)}">Inspect</button>
+                      <button class="btn-sm" data-t3-send-to="${esc(t.thread_id)}">Message</button>
+                      ${t.link ? `<a class="btn-sm" href="${esc(t.link)}" target="_blank" rel="noreferrer" style="text-decoration:none">Open ↗</a>` : ''}
+                    </div>
+                  </div>`).join('') || '<div class="meta">No threads in this project.</div>'
+              : `<div class="meta">${esc(cachedT3Threads.error)}</div>`)
+          : '<div class="meta">Click Refresh to query your running T3 Code server externally via `t3`.</div>';
+
+        const detailHtml = cachedT3ThreadDetail
+          ? `<div class="card"><h4>Thread Inspector</h4><pre class="meta" style="white-space:pre-wrap;max-height:180px;overflow:auto">${esc(JSON.stringify(cachedT3ThreadDetail.data || cachedT3ThreadDetail, null, 2))}</pre></div>`
+          : '';
+
+        body.innerHTML = `
+          <div class="card">
+            <h4>External T3 Code Bridge (${lastState.t3_available ? 'Connected via `t3` CLI' : 'Not Detected'})</h4>
+            <input class="field" id="t3-proj" placeholder="Project path (leave empty for default)" />
+            <div class="row">
+              <button class="btn-sm" id="t3-refresh">Refresh Threads</button>
+            </div>
+          </div>
+          <div class="card">
+            <h4>Start New T3 Code Thread</h4>
+            <input class="field" id="t3-title" placeholder="Thread title (optional)" />
+            <textarea class="field" id="t3-msg" placeholder="Instruction for T3 Code agent..."></textarea>
+            <div class="row"><button class="btn-sm" id="t3-launch">Launch in T3 Code</button></div>
+          </div>
+          ${detailHtml}
+          ${threadListHtml}
+        `;
+        body.querySelector('#t3-refresh').onclick = () => loadT3Threads(body.querySelector('#t3-proj').value.trim());
+        body.querySelector('#t3-launch').onclick = async () => {
+          const message = body.querySelector('#t3-msg').value.trim();
+          const title = body.querySelector('#t3-title').value.trim();
+          const project = body.querySelector('#t3-proj').value.trim();
+          if (!message) return;
+          const res = await (await fetch('/api/t3/start', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ project, title, message }),
+          })).json();
+          cachedT3ThreadDetail = res;
+          await loadT3Threads(project);
+        };
+        body.querySelectorAll('[data-t3-show]').forEach((b) => {
+          b.onclick = async () => {
+            cachedT3ThreadDetail = await (await fetch(`/api/t3/thread?id=${encodeURIComponent(b.dataset.t3Show)}`)).json();
+            renderDrawer();
+          };
+        });
+        body.querySelectorAll('[data-t3-send-to]').forEach((b) => {
+          b.onclick = async () => {
+            const msg = prompt(`Send follow-up message to T3 thread ${b.dataset.t3SendTo}:`);
+            if (!msg) return;
+            cachedT3ThreadDetail = await (await fetch('/api/t3/send', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ thread_id: b.dataset.t3SendTo, message: msg }),
+            })).json();
+            renderDrawer();
+          };
+        });
+        return;
+      }
+
+      if (activeTab === 'queue') {
+        const pendingDecs = (lastState.decisions || []).filter((d) => d.status === 'pending');
+        const decHtml = pendingDecs.map((d) => `
+          <div class="card">
+            <h4>Decision Needed: ${esc(d.question)}</h4>
+            <div class="meta">${esc(d.context)}</div>
+            <div class="row">
+              ${(d.options || []).map((o) => `<button class="btn-sm" data-dec="${esc(d.id)}" data-opt="${esc(o.id)}">${esc(o.label)}</button>`).join('')}
+            </div>
+          </div>
+        `).join('');
+        const taskHtml = (lastState.tasks || []).map((t) => `
+          <div class="card">
+            <h4>${esc(t.title)}</h4>
+            <div class="meta"><span class="status-tag">${esc(t.status)}</span> ${esc(t.synthesis?.mode || '')} · Engrams: ${esc((t.synthesis?.selected_engrams || []).join(', ') || 'Direct')}</div>
+            ${t.last_error ? `<div class="meta" style="color:var(--warn);margin-top:4px">${esc(t.last_error)}</div>` : ''}
+            <div class="row">
+              ${['READY', 'QUEUED', 'AWAITING_INPUT'].includes(t.status) ? `<button class="btn-sm" data-dispatch="${esc(t.id)}">Dispatch to T3 Code</button>` : ''}
+              ${t.t3_thread_link ? `<a class="btn-sm" href="${esc(t.t3_thread_link)}" target="_blank" rel="noreferrer" style="text-decoration:none">T3 Thread ↗</a>` : ''}
+            </div>
+          </div>
+        `).join('') || '<div class="meta">No tasks queued yet.</div>';
+
+        body.innerHTML = `
+          <div class="card">
+            <h4>New Cognitive Task (SOULKILLER)</h4>
+            <textarea class="field" id="new-task-obj" placeholder="Describe an engineering objective for CAPRI to plan & dispatch to T3 Code..."></textarea>
+            <div class="row"><button class="btn-sm" id="create-task-btn">Synthesize Task</button></div>
+          </div>
+          ${decHtml}
+          ${taskHtml}
+        `;
+        body.querySelector('#create-task-btn').onclick = async () => {
+          const objective = body.querySelector('#new-task-obj').value.trim();
+          if (!objective) return;
+          await fetch('/api/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ objective }) });
+          await refreshState();
+        };
+        body.querySelectorAll('[data-dispatch]').forEach((b) => {
+          b.onclick = async () => {
+            await fetch('/api/tasks/dispatch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ task_id: b.dataset.dispatch }) });
+            await refreshState();
+          };
+        });
+        body.querySelectorAll('[data-dec]').forEach((b) => {
+          b.onclick = async () => {
+            await fetch('/api/decisions/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision_id: b.dataset.dec, option_id: b.dataset.opt }) });
+            await refreshState();
+          };
+        });
+        return;
+      }
+
+      if (activeTab === 'mikoshi') {
+        const mems = (lastState.memories || []).map((m) => `
+          <div class="card">
+            <div class="row" style="justify-content:space-between;margin-top:0">
+              <span><span class="status-tag">${esc(m.tier)}</span> <strong>${esc(m.key)}</strong></span>
+              ${m.tier !== 'identity' ? `<button class="btn-sm danger" data-del-mem="${esc(m.id)}">Delete</button>` : ''}
+            </div>
+            <div style="margin-top:4px">${esc(m.content)}</div>
+          </div>
+        `).join('');
+        body.innerHTML = `
+          <div class="card">
+            <h4>Add MIKOSHI Memory</h4>
+            <input class="field" id="mem-key" placeholder="Memory key (e.g. preferred-stack)" />
+            <textarea class="field" id="mem-val" placeholder="What should CAPRI remember permanently?"></textarea>
+            <div class="row">
+              <select class="field" id="mem-tier" style="width:auto;margin-top:0">
+                <option value="user">user</option><option value="project">project</option>
+                <option value="procedural">procedural</option><option value="episodic">episodic</option>
+              </select>
+              <button class="btn-sm" id="add-mem-btn">Save Memory</button>
+            </div>
+          </div>
+          ${mems}
+        `;
+        body.querySelector('#add-mem-btn').onclick = async () => {
+          const key = body.querySelector('#mem-key').value.trim();
+          const content = body.querySelector('#mem-val').value.trim();
+          const tier = body.querySelector('#mem-tier').value;
+          if (!key || !content) return;
+          await fetch('/api/memories', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tier, key, content }) });
+          await refreshState();
+        };
+        body.querySelectorAll('[data-del-mem]').forEach((b) => {
+          b.onclick = async () => {
+            await fetch('/api/memories/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: b.dataset.delMem }) });
+            await refreshState();
+          };
+        });
+        return;
+      }
+
+      if (activeTab === 'engrams') {
+        body.innerHTML = (lastState.engrams || []).map((e) => `
+          <div class="card">
+            <div class="row" style="justify-content:space-between;margin-top:0">
+              <strong>${esc(e.name)}</strong>
+              <button class="btn-sm ${e.enabled ? '' : 'danger'}" data-engram="${esc(e.id)}" data-next="${!e.enabled}">
+                ${e.enabled ? 'Enabled' : 'Disabled'}
+              </button>
+            </div>
+            <div class="meta" style="margin-top:4px">${esc(e.cognitive_function)}</div>
+          </div>
+        `).join('');
+        body.querySelectorAll('[data-engram]').forEach((b) => {
+          b.onclick = async () => {
+            await fetch('/api/engrams/toggle', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: b.dataset.engram, enabled: b.dataset.next === 'true' }),
+            });
+            await refreshState();
+          };
+        });
+        return;
+      }
+
+      if (activeTab === 'blackwall') {
+        const p = lastState.policy;
+        const tel = lastState.telemetry;
+        const audits = (lastState.audit || []).slice(0, 12).map((a) =>
+          `<div class="meta" style="margin-bottom:5px">[${esc(a.outcome)}] ${esc(a.summary)}</div>`
+        ).join('') || '<div class="meta">No audit entries yet.</div>';
+        body.innerHTML = `
+          <div class="card">
+            <h4>BLACKWALL Autonomy &amp; Kill-Switch</h4>
+            <div class="row">
+              ${['OBSERVER', 'ASSISTANT', 'ORCHESTRATOR', 'AUTONOMOUS'].map((lvl) =>
+                `<button class="btn-sm ${p.autonomy_level === lvl ? '' : 'danger'}" data-level="${lvl}">${lvl}</button>`
+              ).join('')}
+            </div>
+            <div class="row" style="margin-top:10px">
+              <button class="btn-sm ${p.global_paused ? '' : 'danger'}" id="bw-pause">
+                ${p.global_paused ? 'Resume CAPRI' : 'Global Pause (Kill-Switch)'}
+              </button>
+            </div>
+            <div class="meta" style="margin-top:10px">
+              Daily tokens: ${tel.daily_tokens_used} / ${p.max_daily_tokens} ·
+              Turns: ${tel.total_turns} · Dispatched: ${tel.tasks_dispatched}
+            </div>
+          </div>
+          <div class="card"><h4>Audit Log</h4>${audits}</div>
+        `;
+        body.querySelectorAll('[data-level]').forEach((b) => {
+          b.onclick = async () => {
+            await fetch('/api/policy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ autonomy_level: b.dataset.level }) });
+            await refreshState();
+          };
+        });
+        body.querySelector('#bw-pause').onclick = async () => {
+          await fetch('/api/policy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ global_paused: !p.global_paused }) });
+          await refreshState();
+        };
+      }
+    }
+
+    // ── Main Animation Loop (Lip-Sync, Blinking, Breathing, Moods, Eye Tracking) ─
+    const clock = new THREE.Clock();
+    let elapsed = 0;
+    let loudest = 0.045;
+    let smoothAa = 0, smoothOh = 0, smoothIh = 0;
+    let nextBlink = 2.5, blinkProgress = 0;
+    const moodWeights = { happy: 0, relaxed: 0, angry: 0, sad: 0, surprised: 0 };
+
+    renderer.setAnimationLoop(() => {
+      const dt = Math.min(clock.getDelta(), 0.1);
+      elapsed += dt;
+
+      // 1. Multi-viseme lip sync
+      const speech = analyzeSpeech();
+      loudest = Math.max(0.045, loudest * 0.994, speech.rms);
+      const norm = Math.min(1.0, speech.rms / loudest);
+      const talking = !voice.paused && speech.rms > 0.004;
+      const targetAa = talking ? Math.min(1.0, norm * (0.65 + speech.mid * 0.9)) : 0;
+      const targetOh = talking ? Math.min(0.85, norm * (speech.low * 1.15)) : 0;
+      const targetIh = talking ? Math.min(0.75, norm * (speech.high * 1.35)) : 0;
+      smoothAa += (targetAa - smoothAa) * 0.45;
+      smoothOh += (targetOh - smoothOh) * 0.35;
+      smoothIh += (targetIh - smoothIh) * 0.35;
+
+      const em = vrm.expressionManager;
+      if (em) {
+        em.setValue('aa', smoothAa);
+        em.setValue('oh', smoothOh * 0.6);
+        em.setValue('ih', smoothIh * 0.5);
+
+        // 2. Auto-blinking
+        nextBlink -= dt;
+        if (nextBlink <= 0) {
+          blinkProgress = 1.0;
+          nextBlink = 2.6 + Math.random() * 3.2;
+        }
+        if (blinkProgress > 0) {
+          blinkProgress = Math.max(0, blinkProgress - dt * 6.5);
+          const blinkVal = Math.sin(blinkProgress * Math.PI);
+          em.setValue('blink', blinkVal);
+        } else {
+          em.setValue('blink', 0);
+        }
+
+        // 3. Smooth mood expression blending
+        const targets = MOOD_MAP[currentMood] || {};
+        for (const key of Object.keys(moodWeights)) {
+          const target = targets[key] || 0;
+          moodWeights[key] += (target - moodWeights[key]) * Math.min(1, dt * 6);
+          em.setValue(key, moodWeights[key]);
+        }
+      }
+
+      // 4. Subtle breathing + natural head tracking
+      if (spineNode) {
+        spineNode.rotation.x = Math.sin(elapsed * 1.55) * 0.022;
+      }
+      if (headNode) {
+        const swayY = Math.sin(elapsed * 0.7) * 0.04;
+        const targetY = THREE.MathUtils.clamp(pointerX * 0.22 + swayY, -0.32, 0.32);
+        const targetX = THREE.MathUtils.clamp(-pointerY * 0.14 + (currentBehavioralState === 'thinking' ? -0.06 : 0), -0.2, 0.2);
+        headNode.rotation.y += (targetY - headNode.rotation.y) * Math.min(1, dt * 4);
+        headNode.rotation.x += (targetX - headNode.rotation.x) * Math.min(1, dt * 4);
+      }
+
+      vrm.update(dt);
+      controls.update();
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>

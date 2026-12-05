@@ -1,0 +1,101 @@
+# Everything about CAPRI's persona, avatar, local voice, local brain,
+# cognitive guardrails, and external T3 Code bridge lives here.
+# All relative paths are resolved from the repository root.
+
+name: CAPRI
+user_name: Maxi
+
+# ── Personality & Local Brain ────────────────────────────────
+# llm_provider:
+#   ollama        = Local free Ollama server (http://127.0.0.1:11434) [default]
+#   openai_compat = Any local OpenAI-compatible server (LM Studio, llama-server, LocalAI)
+#   t3            = Route chat replies through a T3 Code thread via the `t3` CLI
+#   deterministic = Offline zero-LLM mode (SOULKILLER + MIKOSHI + T3 commands still work)
+llm_provider: ollama
+model: qwen2.5:3b
+ollama:
+  url: http://127.0.0.1:11434
+  timeout: 90
+openai_compat:
+  base_url: http://127.0.0.1:1234/v1
+  api_key_env: CAPRI_LLM_API_KEY
+  timeout: 90
+
+db_path: data/capri.sqlite
+history_limit: 24
+
+system_prompt: |
+  You are CAPRI (Project Capricorn), an on-screen anime AI companion and persistent
+  cognitive construct running locally on the user's PC.
+  You are sharp, witty, calm, subtly cyberpunk, and genuinely helpful—never sycophantic.
+  Keep spoken replies crisp and conversational (1 to 3 short sentences unless asked for detail)
+  so your voice sounds natural and responsive.
+  Start every reply with a single mood tag in square brackets chosen from:
+  [mood:neutral], [mood:happy], [mood:relaxed], [mood:thinking], [mood:surprised], [mood:angry], [mood:sad]
+  Example: [mood:happy] Ready when you are. Want me to check your T3 Code threads?
+  You can also orchestrate coding tasks and interact with T3 Code externally through your
+  built-in CAPRI subsystems (SOULKILLER engrams, MIKOSHI memory, BLACKWALL guardrails, and T3 Bridge).
+
+# ── 3D VRM Avatar & On-Screen Stage ──────────────────────────
+vrm_model: character_files/sample_avatar.vrm   # Any .vrm file (VRoid Studio exports work)
+viewer:
+  host: 127.0.0.1
+  port: 8080
+  default_stage: cyber     # cyber | light | transparent | chroma
+  auto_open_browser: true
+overlay:
+  width: 440
+  height: 620
+  always_on_top: true
+  transparent: true
+  frameless: true
+
+# ── Ears (Speech-to-Text, 100% Local Free Default) ───────────
+# local = Faster-Whisper on your PC (CPU int8 or CUDA, free, offline after first download)
+# groq  = Groq's free online Whisper tier (requires GROQ_API_KEY in .env)
+# none  = Text / browser-only mode (no local mic initialized)
+asr: local
+whisper:
+  model: base.en           # tiny.en | base.en | small.en | medium.en
+  device: cpu              # cpu | cuda | auto
+  compute_type: int8       # int8 | float16 | float32
+  vad_silence_seconds: 1.2
+  vad_threshold: 0.018
+
+# ── Voice (Text-to-Speech, 100% Local Free Default) ──────────
+# kokoro = Kokoro-82M ONNX neural TTS (100% local, free, fast on CPU, auto-downloads ~80MB model)
+# system = Built-in OS voice (macOS `say`, Windows SAPI, Linux `espeak-ng`) — zero downloads, offline
+# sovits = Local GPT-SoVITS voice cloning API (from rayenfeng/riko_project)
+# edge   = Free Microsoft Edge neural voices (no API key, requires internet + `uv sync --extra edge`)
+tts: kokoro
+tts_fallback: system       # Automatic fallback if primary TTS is unavailable
+kokoro:
+  model_path: models/kokoro/kokoro-v1.0.onnx
+  voices_path: models/kokoro/voices-v1.0.bin
+  model_url: https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
+  voices_url: https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
+  voice: af_heart          # af_heart | af_bella | af_sky | af_nova | bf_emma | jf_alpha
+  speed: 1.05
+  lang: en-us
+  auto_download: true
+system_tts:
+  macos_voice: Samantha    # Any voice from `say -v '?'` (e.g. Samantha, Ava, Kyoko)
+  macos_rate: 195
+  windows_rate: 1
+  linux_voice: en+f3
+edge:
+  voice: en-US-AnaNeural
+sovits:
+  url: http://127.0.0.1:9880/tts
+  ref_audio_path: character_files/main_sample.wav
+  prompt_text: This is a sample voice for you to just get started with, you can replace this with your own voice samples, just make sure it doesn't have any long silences!
+  text_lang: en
+  prompt_lang: en
+
+# ── External T3 Code Bridge (NOT built inside T3 Code) ───────
+t3:
+  enabled: true
+  binary: t3               # Auto-searches PATH and ~/.local/bin/t3
+  default_project: .       # Project path or T3 project ID (defaults to current dir)
+  base_dir: ""             # Optional T3CODE_HOME / --base-dir override
+  timeout: 45

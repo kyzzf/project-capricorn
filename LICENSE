@@ -1,6 +1,10 @@
 MIT License
 
-Copyright (c) 2026 T3 Tools Inc.
+Copyright (c) 2026 Project Capricorn (CAPRI) Contributors
+Portions derived from Project Riko (https://github.com/rayenfeng/riko_project),
+Copyright (c) 2025 Rayen Feng, licensed under the MIT License.
+Sample VRM avatar (character_files/sample_avatar.vrm) by pixiv Inc.
+(VRM1_Constraint_Twist_Sample), distributed via three-vrm.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

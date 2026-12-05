@@ -1,172 +1,114 @@
 # Project Capricorn (CAPRI)
 
-```text
-         .  ·  .
-      . :░▒░:  ·
-    · ░▒▓██▓▒░ .
-     ▒▓█▓▒▓█▓▒
-    · ░▒▓██▓░  ·
-      :░▒▒░:
-        · .
-```
+**An on-screen 3D anime AI companion and persistent cognitive construct that runs locally on your PC — with 100% free local voice, real-time VRM lip-sync, and an external bridge to T3 Code.**
 
-**An autonomous, persistent cognitive orchestration construct.**
-
-> **Attribution & Unofficial Fork Notice:** Project Capricorn (CAPRI) is an independent, unofficial project derived from the MIT-licensed source code of [T3 Code](https://github.com/pingdotgg/t3code). It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. See [TRADEMARK.md](./TRADEMARK.md) and [LICENSE](./LICENSE).
+> Inspired by and built on the MIT-licensed core concepts and sample avatar assets of [rayenfeng/riko_project](https://github.com/rayenfeng/riko_project) (Rayen Feng) and [three-vrm](https://github.com/pixiv/three-vrm) (pixiv Inc.), completely redesigned for Project Capricorn (CAPRI) with 100% local free defaults, full cognitive orchestration, and standalone external T3 Code integration.
+>
+> CAPRI is **not** built from or inside T3 Code. The earlier T3 Code fork is archived on the `legacy/t3code-fork` branch.
 
 ---
 
-## Vision
+## What CAPRI Can Do
 
-Project Capricorn (**CAPRI**) is a persistent cognitive orchestration layer integrated directly into the development environment (its **Relic**). Rather than acting as another stateless chat sidebar, CAPRI maintains a continuous identity, decomposes natural-language objectives into dependency-aware tasks, surfaces ambiguities through a centralized Decision Queue, constructs structured execution prompts, and dispatches work to underlying coding agents (Codex, Claude Code, Cursor, OpenCode, Antigravity, and others).
-
-**CAPRICORN is the intelligence. The host environment is the Relic. Engrams are its perspectives. Coding agents are its execution units.**
+| Capability | Default (100% Local & Free) | Optional Alternatives |
+| --- | --- | --- |
+| **3D On-Screen Avatar** | Three.js + `@pixiv/three-vrm` (`character_files/sample_avatar.vrm`) with multi-viseme lip-sync, auto-blink, breathing, eye tracking, mood expressions, and stage modes (`cyber`, `light`, `transparent`, `chroma`) | Native always-on-top transparent desktop floating window (`--overlay` via `pywebview`) |
+| **Ears (Speech-to-Text)** | **Faster-Whisper** (`base.en`, CPU `int8` or CUDA) — browser mic button, terminal push-to-talk, or hands-free VAD | Free Groq Whisper (`--asr groq`) or text-only (`--mode text`) |
+| **Brain (Conversation)** | **Ollama** (`qwen2.5:3b` or any pulled local model at `127.0.0.1:11434`) | LM Studio / `llama-server` (`openai_compat`), T3 Code thread (`--llm t3`), or zero-LLM deterministic mode |
+| **Voice (Text-to-Speech)** | **Kokoro-82M ONNX** (local CPU neural voice, auto-downloads ~80 MB once) with automatic **System OS TTS** fallback (macOS `say`, Windows SAPI, Linux `espeak-ng`) | Local **GPT-SoVITS** voice cloning (`character_files/main_sample.wav`) or free **Edge Neural TTS** (`--tts edge`) |
+| **Cognitive Core** | **SOULKILLER** (11 Engrams, `REFLEX`→`COUNCIL`), **MIKOSHI** (6-tier SQLite memory), **BLACKWALL** (4 autonomy levels, budgets, audit log), 12-state Task Queue & Decision Queue | Everything persisted locally in `data/capri.sqlite` |
+| **T3 Code Bridge** | Standalone external adapter (`capri/t3_bridge.py`) calling the official `t3` CLI (`t3 status`, `t3 thread list/show/start/send`, `t3 workflow list`) | Works alongside any installed T3 Code desktop app or server |
 
 ---
 
 ## Architecture
 
-CAPRI is organized into six modular subsystems isolated inside the monorepo to minimize upstream merge friction:
-
-```text
-CAPRICORN
-├── RELIC          (apps/server/src/capri/CapriService.ts)
-│   └── Host integration, WebSocket RPC + live streams, event-driven agent monitoring
-├── SOULKILLER     (apps/server/src/capri/soulkiller.ts, engrams.ts)
-│   └── 11 cognitive Engrams, complexity/uncertainty scoring, adaptive synthesis, prompt builder
-├── MIKOSHI        (apps/server/src/capri/mikoshi.ts)
-│   └── 6-tier persistent SQLite memory, selective retrieval, episodic learning, JSON export
-├── ORCHESTRATOR   (apps/server/src/capri/CapriService.ts, commands.ts)
-│   └── 12-state dependency-aware task queue, centralized Decision Queue, crash recovery, agent dispatch
-├── BLACKWALL      (apps/server/src/capri/blackwall.ts)
-│   └── 4 autonomy levels, destructive/security guardrails, token & concurrency budgets, audit log
-└── MANIFESTATION  (apps/web/src/capri/)
-    └── Floating animated ASCII construct, 10 behavioral states, context-aware anchoring, Relic Console UI
+```mermaid
+flowchart LR
+    mic["🎙️ Voice / Text<br/>Browser Mic · PTT · VAD"] --> asr["👂 Ears<br/>Faster-Whisper (Local)"]
+    asr --> core["🧠 CAPRI Companion<br/>SOULKILLER · MIKOSHI · BLACKWALL"]
+    core <--> llm["🤖 Local Brain<br/>Ollama / llama.cpp"]
+    core <--> t3["⚡ External T3 Code Bridge<br/>t3 CLI (threads & workflows)"]
+    core --> db[("SQLite<br/>data/capri.sqlite")]
+    core --> tts["🗣️ Local Voice<br/>Kokoro-82M / System / SoVITS"]
+    tts --> avatar["💃 3D VRM Avatar<br/>Three.js + Multi-Viseme Lip-Sync<br/>Browser or Floating --overlay"]
 ```
 
-All shared wire schemas and RPC contracts live in [`packages/contracts/src/capri.ts`](./packages/contracts/src/capri.ts), and persistent state is stored in SQLite via [`apps/server/src/persistence/Migrations/128_CapricornState.ts`](./apps/server/src/persistence/Migrations/128_CapricornState.ts).
-
 ---
 
-## Core Capabilities
+## Quick Start (Zero Paid API Keys)
 
-### 1. The Engram Architecture (11 Cognitive Perspectives)
+### 1. Prerequisites
+- **[uv](https://docs.astral.sh/uv/)** (automatically manages Python 3.12 and dependencies)
+- Optional for full open-ended local conversation: **[Ollama](https://ollama.com/)** (`ollama pull qwen2.5:3b`)
+- Optional for coding agent dispatch: **[T3 Code](https://t3.codes/)** installed with the `t3` CLI on `PATH` or `~/.local/bin/t3`
 
-Instead of spinning up eleven separate LLM instances on every prompt, CAPRI models specialized reasoning perspectives as structured **Engrams**:
-
-| Engram         | Cognitive Function                                         |
-| -------------- | ---------------------------------------------------------- |
-| **Architect**  | System design, modularity, and structural boundaries       |
-| **Engineer**   | Concrete implementation, type safety, and edge cases       |
-| **Strategist** | Prioritization, sequencing, and dependency ordering        |
-| **Skeptic**    | Challenging assumptions and surfacing underspecified scope |
-| **Guardian**   | Security, privacy, secret safety, and blast-radius control |
-| **Designer**   | User experience, visual hierarchy, and ergonomics          |
-| **Optimizer**  | Token efficiency, rendering cost, and runtime performance  |
-| **Researcher** | Codebase grounding and technical discovery                 |
-| **Auditor**    | Falsifiable acceptance criteria, testing, and verification |
-| **Pragmatist** | Simplicity, YAGNI, and minimal vertical slices             |
-| **Visionary**  | Creative reframings and high-leverage product craft        |
-
-### 2. SOULKILLER: Token-Efficient Adaptive Synthesis
-
-SOULKILLER scores task complexity and uncertainty deterministically and selects the cheapest reasoning mode capable of handling the request:
-
-- **REFLEX:** Direct interpretation for simple, localized tasks (zero Engram overhead).
-- **SYNTHESIS:** Selects 2 to 4 relevant Engrams and consolidates their perspectives in one pass.
-- **CONVERGENCE:** Multi-perspective evaluation with targeted critique where meaningful uncertainty exists.
-- **COUNCIL:** Deep evaluation for high-risk, ambiguous, or multi-system architectural tasks.
-
-Synthesis is evidence-weighted rather than majority-vote: a single well-supported objection (for example from Guardian or Skeptic) overrides weaker consensus and holds execution for user authorization.
-
-### 3. Persistent Task Queue & Centralized Decision Queue
-
-Every objective enters a durable SQLite-backed task lifecycle (`INBOX`, `ANALYZING`, `AWAITING_INPUT`, `PLANNING`, `QUEUED`, `READY`, `EXECUTING`, `VERIFYING`, `BLOCKED`, `COMPLETED`, `FAILED`, `CANCELLED`).
-
-- Missing architectural decisions move only that task to `AWAITING_INPUT` and surface concise options with trade-offs and a recommended default in the centralized **Decision Queue**, while unrelated tasks keep progressing.
-- Answering a decision persists the preference in **MIKOSHI**, regenerates the execution prompt, and resumes the task automatically.
-- Tasks dispatch to real coding agent threads via `ThreadLaunchService` and are monitored reactively via `EventSink` with zero LLM polling.
-
-### 4. MIKOSHI: Six-Tier Persistent Memory
-
-MIKOSHI stores structured memories in SQLite across six tiers: `identity`, `user`, `project`, `episodic`, `procedural`, and `working`. Retrieval is selective and token-bounded so full conversation history is never dumped into context. All memories can be inspected, added, deleted, and exported as JSON from the Relic Console.
-
-### 5. BLACKWALL: Autonomy & Safety Boundaries
-
-BLACKWALL enforces four configurable autonomy levels:
-
-- **OBSERVER:** Analyzes and recommends without dispatching.
-- **ASSISTANT:** Synthesizes plans and prompts, requiring approval before dispatch (default).
-- **ORCHESTRATOR:** Dispatches authorized unblocked tasks and asks when clarification is needed.
-- **AUTONOMOUS:** Manages approved objectives, dependencies, and verification within configured budgets.
-
-Destructive operations, credential exposure, external side-effects, token budgets, concurrency caps, and recursive loop limits are enforced across all levels, backed by a global stop/resume toggle and a persistent audit log. External content is wrapped inside `<untrusted-data>` boundaries.
-
-### 6. MANIFESTATION: The Living Construct
-
-CAPRI inhabits the interface as a lightweight, floating animated ASCII/Unicode construct with 10 deterministic behavioral states (`dormant`, `listening`, `thinking`, `synthesizing`, `awaiting_input`, `dispatching`, `executing`, `warning`, `completed`, `error`). It shifts smoothly between screen anchors based on operational state and automatically pauses rendering when the tab is hidden or `prefers-reduced-motion` is enabled.
-
-Press **`Cmd+Shift+K`** (macOS) or **`Ctrl+Shift+K`** (Windows/Linux), or click the floating construct, to open the 6-tab **Relic Console** (`Construct`, `Queue`, `Decisions`, `Mikoshi`, `Engrams`, `Blackwall`).
-
----
-
-## Commands & Directives
-
-CAPRI supports both slash commands and natural-language directives:
-
-```text
-/capri
-/capri task <objective>
-/capri queue
-/capri status
-/capri focus
-/capri plan <objective>
-/capri review <scope>
-/capri ask <question>
-/capri memory
-/capri engrams
-/capri pause
-/capri resume
-/capri budget
+### 2. Install & Verify
+```bash
+uv sync
+uv run main.py --check
 ```
 
-Natural-language examples:
+### 3. Run CAPRI
+```bash
+# Default: 3D avatar page + terminal push-to-talk (Enter to speak)
+uv run main.py
 
-- _"Build a modular authentication system for this project."_
-- _"Give this task to Codex and have Claude review the implementation."_
-- _"What decisions are currently blocking progress?"_
-- _"Continue everything that doesn't require my approval."_
-- _"Find a cheaper way of completing these tasks."_
+# Web mode: use the on-screen mic button & chat bar in the browser
+uv run main.py --mode web
+
+# Hands-free voice activity detection
+uv run main.py --mode vad
+
+# Instant offline voice without downloading Kokoro (uses OS voice)
+uv run main.py --mode web --tts system
+
+# True floating transparent always-on-top desktop companion window
+uv sync --extra overlay
+uv run --extra overlay main.py --overlay
+```
+
+Open **http://127.0.0.1:8080**, click once to unlock browser audio, and talk or type. Press **`Cmd+Shift+K`** (macOS) or **`Ctrl+Shift+K`** (Windows/Linux) to toggle the **Relic Console**.
 
 ---
 
-## Getting Started
+## Commands & T3 Code Interaction
 
-### Prerequisites
+Speak naturally or type in the on-screen chat bar:
 
-- Node.js 24+ (26 recommended)
-- pnpm (`pnpm@12+`)
+- **`/capri status`** — autonomy level, queue count, pending decisions, T3 Code link
+- **`/capri task <objective>`** — synthesize with SOULKILLER Engrams and queue for T3 Code
+- **`/capri queue`** / **`/capri decisions`** / **`/capri continue`** — inspect & dispatch tasks
+- **`/capri remember <fact>`** / **`/capri memory`** — store & recall persistent MIKOSHI memories
+- **`/capri pause`** / **`/capri resume`** — BLACKWALL kill-switch
+- **`/t3 status`** — check live external `t3` CLI connection
+- **`/t3 threads`** — list active and recent T3 Code threads
+- **`/t3 show <thread-id>`** — inspect a T3 Code thread's messages
+- **`/t3 start <instruction>`** — launch a new T3 Code thread directly
+- **`/t3 send <thread-id> <message>`** — send a follow-up message to a T3 Code thread
+- **`/t3 workflows`** — inspect T3 Code durable workflow runs
 
-### Install & Run
+---
+
+## Customize CAPRI
+
+Everything lives in [`character_config.yaml`](./character_config.yaml):
+- **Avatar:** replace `vrm_model` with any `.vrm` file exported from [VRoid Studio](https://vroid.com/en/studio).
+- **Personality:** edit `system_prompt` and `user_name`.
+- **Voice:** switch `tts` between `kokoro`, `system`, `sovits`, and `edge`, or pick any Kokoro voice (`af_heart`, `af_bella`, `af_sky`, `jf_alpha`).
+- **Brain:** switch `llm_provider` between `ollama`, `openai_compat` (LM Studio / `llama-server`), `t3`, or `deterministic`.
+- **T3 Code target:** set `t3.default_project` to the workspace path you want CAPRI to orchestrate.
+
+---
+
+## Tests
 
 ```bash
-pnpm install
-pnpm dev
-```
-
-Open the local URL printed by Vite (default `http://localhost:5733/`), pair using the one-time pairing URL printed in the server log, then click the floating **CAPRI** construct or press **`Cmd+Shift+K`**.
-
-### Run CAPRI Tests
-
-```bash
-./node_modules/.bin/vp test run \
-  apps/server/src/capri/capri.test.ts \
-  apps/server/src/capri/CapriService.integration.test.ts \
-  apps/web/src/capri/CapriAsciiEngine.test.ts
+uv run --extra dev pytest -v
 ```
 
 ---
 
 ## License
 
-Source code is licensed under the [MIT License](./LICENSE).
+MIT License — see [`LICENSE`](./LICENSE).
