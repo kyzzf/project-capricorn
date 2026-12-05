@@ -1,7 +1,12 @@
-"""CAPRI's Local Brain — 100% local free LLM inference (Ollama, llama.cpp/LM Studio, T3 thread, or deterministic fallback)."""
+"""CAPRI's Brain — Claude Haiku via terminal CLI (sandboxed, zero tools), Ollama, OpenAI-compat, T3 thread, or deterministic fallback."""
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
 from typing import Any
 
 import requests
@@ -10,6 +15,7 @@ from capri.config import get_env_key
 
 VALID_MOODS = ("neutral", "happy", "relaxed", "thinking", "surprised", "angry", "sad")
 _MOOD_RE = re.compile(r"^\s*\[mood:([a-z]+)\]\s*", re.I)
+_T3_ACTION_RE = re.compile(r"\s*\[t3:(start|threads|send|status)(?:\s+([^\]]+))?\]\s*", re.I)
 
 
 def parse_mood_reply(raw_text: str) -> tuple[str, str]:
@@ -23,6 +29,37 @@ def parse_mood_reply(raw_text: str) -> tuple[str, str]:
     return "neutral", (raw_text or "").strip() or "Ready."
 
 
+def parse_t3_action(text: str) -> tuple[str, dict[str, str] | None]:
+    """Extract optional `[t3:...]` action tag from CAPRI's reply and return (clean_text, action_dict)."""
+    match = _T3_ACTION_RE.search(text or "")
+    if not match:
+        return (text or "").strip(), None
+    action = match.group(1).lower()
+    arg = (match.group(2) or "").strip()
+    cleaned = _T3_ACTION_RE.sub(" ", text).strip()
+    if action == "send":
+        parts = [p.strip() for p in arg.split("|", 1)]
+        target_id = parts[0] if parts else ""
+        msg = parts[1] if len(parts) > 1 else ""
+        return cleaned, {"action": "send", "thread_id": target_id, "message": msg}
+    return cleaned, {"action": action, "arg": arg}
+
+
+def find_claude_binary(cfg: dict[str, Any]) -> str | None:
+    name = str(cfg.get("claude_cli", {}).get("binary", "claude"))
+    found = shutil.which(name)
+    if found:
+        return found
+    for candidate in (
+        Path.home() / ".local" / "bin" / "claude",
+        Path("/usr/local/bin/claude"),
+        Path("/opt/homebrew/bin/claude"),
+    ):
+        if candidate.exists() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
 def list_ollama_models(base_url: str, timeout: float = 3.0) -> list[str]:
     try:
         resp = requests.get(f"{base_url.rstrip('/')}/api/tags", timeout=timeout)
@@ -34,8 +71,25 @@ def list_ollama_models(base_url: str, timeout: float = 3.0) -> list[str]:
 
 
 def check(cfg: dict[str, Any]) -> dict[str, Any]:
-    provider = str(cfg.get("llm_provider", "ollama")).lower()
-    model = str(cfg.get("model", "qwen2.5:3b"))
+    provider = str(cfg.get("llm_provider", "claude_cli")).lower()
+    model = str(cfg.get("model", "haiku"))
+
+    if provider == "claude_cli":
+        binary = find_claude_binary(cfg)
+        if not binary:
+            return {
+                "ok": False,
+                "provider": "claude_cli",
+                "model": model,
+                "detail": "Claude CLI (`claude`) not found on PATH or ~/.local/bin/claude.",
+            }
+        return {
+            "ok": True,
+            "provider": "claude_cli",
+            "model": model,
+            "binary": binary,
+            "detail": f"Claude CLI ready ({model}, sandboxed with --tools \"\" at {binary})",
+        }
 
     if provider == "deterministic":
         return {"ok": True, "provider": "deterministic", "model": "soulkiller-local", "detail": "Offline deterministic CAPRI brain."}
@@ -51,7 +105,7 @@ def check(cfg: dict[str, Any]) -> dict[str, Any]:
                 "ok": False,
                 "provider": "ollama",
                 "model": model,
-                "detail": f"Ollama not reachable at {url} (or no models pulled). Install Ollama and run `ollama pull {model}`, or CAPRI will use deterministic fallback.",
+                "detail": f"Ollama not reachable at {url} (run `ollama pull {model}` or use `--llm claude_cli`).",
             }
         chosen = model if model in models else models[0]
         return {
@@ -83,11 +137,11 @@ def generate_reply(
     t3_summary: str = "",
     t3_bridge: Any | None = None,
 ) -> dict[str, Any]:
-    """Generate a companion reply + avatar mood using local free methods with graceful fallback."""
-    provider = str(cfg.get("llm_provider", "ollama")).lower()
-    model = str(cfg.get("model", "qwen2.5:3b"))
+    """Generate a companion reply + avatar mood + optional T3 Code prompt action."""
+    provider = str(cfg.get("llm_provider", "claude_cli")).lower()
+    model = str(cfg.get("model", "haiku"))
 
-    system_parts = [str(cfg.get("system_prompt", "You are CAPRI, a helpful anime AI companion.")).strip()]
+    system_parts = [str(cfg.get("system_prompt", "You are CAPRI, a sharp cyber-companion.")).strip()]
     if cfg.get("user_name"):
         system_parts.append(f"The user's name is {cfg['user_name']}.")
     if memory_context:
@@ -96,26 +150,58 @@ def generate_reply(
         system_parts.append(f"Live external T3 Code status: {t3_summary}")
     system_prompt = "\n\n".join(system_parts)
 
-    messages = [{"role": "system", "content": system_prompt}]
-    for item in history[-int(cfg.get("history_limit", 24)):]:
-        role = item.get("role", "user")
-        if role in ("user", "assistant"):
-            messages.append({"role": role, "content": item.get("content", "")})
-    messages.append({"role": "user", "content": user_text})
+    recent_history = [
+        {"role": item.get("role", "user"), "content": item.get("content", "")}
+        for item in history[-int(cfg.get("history_limit", 20)):]
+        if item.get("role") in ("user", "assistant")
+    ]
+    messages = [{"role": "system", "content": system_prompt}, *recent_history, {"role": "user", "content": user_text}]
+
+    if provider == "claude_cli":
+        try:
+            raw = _call_claude_cli(system_prompt, recent_history, user_text, model, cfg)
+            mood, after_mood = parse_mood_reply(raw)
+            clean_text, t3_action = parse_t3_action(after_mood)
+            return {
+                "text": clean_text or "On it.",
+                "mood": mood,
+                "t3_action": t3_action,
+                "provider": "claude_cli",
+                "model": model,
+                "fallback": False,
+            }
+        except Exception as exc:
+            return _deterministic_fallback(user_text, cfg, reason=f"Claude CLI unavailable ({exc})")
 
     if provider == "ollama":
         try:
             raw, used_model = _call_ollama(messages, model, cfg.get("ollama", {}))
-            mood, text = parse_mood_reply(raw)
-            return {"text": text, "mood": mood, "provider": "ollama", "model": used_model, "fallback": False}
+            mood, after_mood = parse_mood_reply(raw)
+            clean_text, t3_action = parse_t3_action(after_mood)
+            return {
+                "text": clean_text or "Ready.",
+                "mood": mood,
+                "t3_action": t3_action,
+                "provider": "ollama",
+                "model": used_model,
+                "fallback": False,
+            }
         except Exception as exc:
             return _deterministic_fallback(user_text, cfg, reason=f"Ollama unavailable ({exc})")
 
     if provider == "openai_compat":
         try:
             raw = _call_openai_compat(messages, model, cfg.get("openai_compat", {}))
-            mood, text = parse_mood_reply(raw)
-            return {"text": text, "mood": mood, "provider": "openai_compat", "model": model, "fallback": False}
+            mood, after_mood = parse_mood_reply(raw)
+            clean_text, t3_action = parse_t3_action(after_mood)
+            return {
+                "text": clean_text or "Ready.",
+                "mood": mood,
+                "t3_action": t3_action,
+                "provider": "openai_compat",
+                "model": model,
+                "fallback": False,
+            }
         except Exception as exc:
             return _deterministic_fallback(user_text, cfg, reason=f"Local server unavailable ({exc})")
 
@@ -123,11 +209,75 @@ def generate_reply(
         prompt = f"{system_prompt}\n\nUser says: {user_text}\nReply concisely in character."
         res = t3_bridge.start_thread(message=prompt, title="[CAPRI] Voice Turn", wait=True)
         if res.get("ok") and res.get("reply"):
-            mood, text = parse_mood_reply(str(res["reply"]))
-            return {"text": text, "mood": mood, "provider": "t3", "model": "t3-thread", "fallback": False}
+            mood, after_mood = parse_mood_reply(str(res["reply"]))
+            clean_text, t3_action = parse_t3_action(after_mood)
+            return {
+                "text": clean_text or "Ready.",
+                "mood": mood,
+                "t3_action": t3_action,
+                "provider": "t3",
+                "model": "t3-thread",
+                "fallback": False,
+            }
         return _deterministic_fallback(user_text, cfg, reason=res.get("error", "T3 thread returned no reply"))
 
     return _deterministic_fallback(user_text, cfg, reason="deterministic mode")
+
+
+def _call_claude_cli(
+    system_prompt: str,
+    history: list[dict[str, str]],
+    user_text: str,
+    model: str,
+    cfg: dict[str, Any],
+) -> str:
+    """Invoke Claude Haiku via terminal with `--tools ""` so it can NEVER touch files or run commands."""
+    binary = find_claude_binary(cfg)
+    if not binary:
+        raise RuntimeError("`claude` CLI binary not found")
+    timeout = int(cfg.get("claude_cli", {}).get("timeout", 45))
+
+    transcript_lines: list[str] = []
+    if history:
+        transcript_lines.append("Recent conversation:")
+        for msg in history[-10:]:
+            speaker = cfg.get("user_name", "User") if msg["role"] == "user" else cfg.get("name", "CAPRI")
+            transcript_lines.append(f"{speaker}: {msg['content']}")
+        transcript_lines.append("")
+    transcript_lines.append(f"{cfg.get('user_name', 'User')}: {user_text}")
+    prompt = "\n".join(transcript_lines)
+
+    env = dict(os.environ)
+    env.pop("CLAUDECODE", None)  # Allow clean invocation even if launched from inside a Claude/T3 session
+
+    cmd = [
+        binary,
+        "-p",
+        "--model",
+        model,
+        "--tools",
+        "",
+        "--no-session-persistence",
+        "--system-prompt",
+        system_prompt,
+        prompt,
+    ]
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        cwd=tempfile.gettempdir(),  # Isolate from any project CLAUDE.md
+        env=env,
+        check=False,
+    )
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
+        raise RuntimeError(err[:220])
+    out = (proc.stdout or "").strip()
+    if not out:
+        raise RuntimeError("Claude CLI returned empty output")
+    return out
 
 
 def _call_ollama(messages: list[dict[str, str]], model: str, ocfg: dict[str, Any]) -> tuple[str, str]:
@@ -169,22 +319,20 @@ def _deterministic_fallback(user_text: str, cfg: dict[str, Any], reason: str) ->
     lower = user_text.lower()
     user = cfg.get("user_name", "there")
     if any(w in lower for w in ("hello", "hi ", "hey", "yo ", "morning", "evening")) or lower in ("hi", "hey", "hello"):
-        text = (
-            f"Hey {user}. CAPRI is online on your screen. "
-            "My local cognitive core and T3 Code bridge are ready—start Ollama anytime for full free-form voice chat."
-        )
+        text = f"Hey {user}. CAPRI is perched on your taskbar—ready to talk or prompt T3 Code whenever you say."
         mood = "happy"
     elif "who are you" in lower or "what can you do" in lower:
-        text = (
-            "I am CAPRI, your standalone local anime companion. "
-            "I listen with Faster-Whisper, speak locally, remember with Mikoshi, plan with Soulkiller, and bridge directly into T3 Code."
-        )
+        text = "I am CAPRI. I hang out on your desktop, chat through Claude Haiku, and prompt T3 Code when you want real work done."
         mood = "relaxed"
     else:
-        model = cfg.get("model", "qwen2.5:3b")
-        text = (
-            f"Heard you, {user}. Right now my local Ollama brain isn't running ({reason}), "
-            f"so run `ollama pull {model}` for open conversation—or give me a `/capri` or `/t3` command and I'll execute it immediately."
-        )
+        text = f"Heard you, {user}. My brain fallback kicked in ({reason}), but `/capri` and `/t3` commands still work directly."
         mood = "thinking"
-    return {"text": text, "mood": mood, "provider": "deterministic", "model": "soulkiller-local", "fallback": True, "reason": reason}
+    return {
+        "text": text,
+        "mood": mood,
+        "t3_action": None,
+        "provider": "deterministic",
+        "model": "soulkiller-local",
+        "fallback": True,
+        "reason": reason,
+    }

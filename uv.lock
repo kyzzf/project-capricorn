@@ -940,7 +940,7 @@ wheels = [
 
 [[package]]
 name = "project-capricorn"
-version = "2.0.0"
+version = "2.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "av" },
@@ -949,6 +949,7 @@ dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "python-dotenv" },
+    { name = "pywebview" },
     { name = "pyyaml" },
     { name = "requests" },
     { name = "sounddevice" },
@@ -962,9 +963,6 @@ dev = [
 edge = [
     { name = "edge-tts" },
 ]
-overlay = [
-    { name = "pywebview" },
-]
 
 [package.metadata]
 requires-dist = [
@@ -975,13 +973,13 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.26.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3.0" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
-    { name = "pywebview", marker = "extra == 'overlay'", specifier = ">=5.3.0" },
+    { name = "pywebview", specifier = ">=5.3.0" },
     { name = "pyyaml", specifier = ">=6.0.0" },
     { name = "requests", specifier = ">=2.31.0" },
     { name = "sounddevice", specifier = ">=0.5.0" },
     { name = "soundfile", specifier = ">=0.12.1" },
 ]
-provides-extras = ["overlay", "edge", "dev"]
+provides-extras = ["edge", "dev"]
 
 [[package]]
 name = "propcache"

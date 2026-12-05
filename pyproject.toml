@@ -1,7 +1,7 @@
 [project]
 name = "project-capricorn"
-version = "2.0.0"
-description = "CAPRI — Standalone on-screen anime AI companion with local voice, 3D VRM lip-sync, cognitive orchestration, and external T3 Code bridge."
+version = "2.1.0"
+description = "CAPRI — Standalone on-screen 3D desktop companion (Claude Haiku CLI + local voice + lip-sync + external T3 Code bridge)."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11,<3.14"
@@ -11,6 +11,7 @@ dependencies = [
     "kokoro-onnx>=0.4.0",
     "numpy>=1.26.0",
     "python-dotenv>=1.0.0",
+    "pywebview>=5.3.0",
     "pyyaml>=6.0.0",
     "requests>=2.31.0",
     "sounddevice>=0.5.0",
@@ -18,9 +19,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-overlay = [
-    "pywebview>=5.3.0",
-]
 edge = [
     "edge-tts>=7.0.0",
 ]

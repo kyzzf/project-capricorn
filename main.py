@@ -1,16 +1,16 @@
-"""Project Capricorn (CAPRI) — Standalone On-Screen Anime AI Companion.
+"""Project Capricorn (CAPRI) — Standalone On-Screen 3D Desktop Companion.
 
-Talk out loud or type. She hears you locally (Faster-Whisper), thinks locally (Ollama + SOULKILLER
-Engrams + MIKOSHI memory + BLACKWALL guardrails), interacts externally with T3 Code via the `t3` CLI,
-speaks locally (Kokoro-82M ONNX / System OS TTS / GPT-SoVITS), and lip-syncs on a 3D VRM avatar.
+Sits directly on your desktop / taskbar as a transparent native window (no browser tab needed).
+Talk or type -> local Faster-Whisper ears -> Claude Haiku via terminal CLI (zero file/shell tools) ->
+local voice + lip-synced 3D CAPRI construct -> prompts T3 Code externally when you ask.
 
 Usage:
-  uv run main.py                   # Push-to-talk terminal + 3D avatar web stage
-  uv run main.py --mode vad        # Hands-free voice activity detection + 3D avatar
-  uv run main.py --mode web        # Web / browser mic & chat mode (no terminal mic needed)
-  uv run main.py --mode text       # Terminal text chat + 3D avatar
-  uv run main.py --overlay         # Native floating always-on-top transparent window (requires --extra overlay)
-  uv run main.py --check           # Run setup diagnostics and exit
+  uv run main.py                   # Native transparent taskbar-perched desktop companion [default]
+  uv run main.py --mode ptt        # Terminal push-to-talk + desktop/web avatar
+  uv run main.py --mode vad        # Hands-free voice activity detection
+  uv run main.py --mode text       # Terminal text chat + avatar
+  uv run main.py --mode web        # Browser-only server mode (http://127.0.0.1:8080)
+  uv run main.py --check           # Print setup diagnostics and exit
 """
 from __future__ import annotations
 
@@ -36,19 +36,28 @@ def _print_diagnostics(diag: dict) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Project Capricorn (CAPRI) — Standalone On-Screen Anime AI Companion.")
-    parser.add_argument("--mode", choices=["ptt", "vad", "web", "text"], default="ptt", help="Interaction loop mode")
-    parser.add_argument("--overlay", action="store_true", help="Launch as a floating transparent desktop overlay window")
+    parser = argparse.ArgumentParser(description="Project Capricorn (CAPRI) — Standalone On-Screen 3D Desktop Companion.")
+    parser.add_argument(
+        "--mode",
+        choices=["desktop", "ptt", "vad", "web", "text"],
+        default="desktop",
+        help="Run mode (default: desktop transparent taskbar companion)",
+    )
+    parser.add_argument("--overlay", action="store_true", help="Alias for --mode desktop")
+    parser.add_argument("--avatar", choices=["capri_3d", "vrm"], help="Override avatar renderer")
     parser.add_argument("--asr", choices=["local", "groq", "none"], help="Override speech-to-text backend")
     parser.add_argument("--tts", choices=["kokoro", "system", "sovits", "edge"], help="Override text-to-speech backend")
-    parser.add_argument("--llm", choices=["ollama", "openai_compat", "t3", "deterministic"], help="Override LLM backend")
-    parser.add_argument("--model", help="Override local LLM model name (e.g. qwen2.5:3b)")
-    parser.add_argument("--port", type=int, help="Override local web server port (default 8080)")
-    parser.add_argument("--no-browser", action="store_true", help="Do not auto-open browser window")
+    parser.add_argument("--llm", choices=["claude_cli", "ollama", "openai_compat", "t3", "deterministic"], help="Override LLM backend")
+    parser.add_argument("--model", help="Override model name (e.g. haiku, qwen2.5:3b)")
+    parser.add_argument("--port", type=int, help="Override local server port (default 8080)")
+    parser.add_argument("--no-browser", action="store_true", help="Do not auto-open browser window in web/ptt/text modes")
     parser.add_argument("--check", action="store_true", help="Print setup diagnostics and exit")
     args = parser.parse_args()
 
+    mode = "desktop" if args.overlay else args.mode
     cfg = load_config()
+    if args.avatar:
+        cfg["avatar_mode"] = args.avatar
     if args.asr:
         cfg["asr"] = args.asr
     if args.tts:
@@ -57,41 +66,39 @@ def main() -> None:
         cfg["llm_provider"] = args.llm
     if args.model:
         cfg["model"] = args.model
-    if args.mode in ("text", "web") and not args.asr:
-        # Don't block startup loading Whisper until voice is actually used
-        pass
 
     companion = CapriCompanion(cfg)
-    diag = companion.diagnostics(eager_asr=(args.mode in ("ptt", "vad") and not args.check))
+    diag = companion.diagnostics(eager_asr=(mode in ("ptt", "vad") and not args.check))
     _print_diagnostics(diag)
 
     if args.check:
         sys.exit(0 if diag["avatar"]["ok"] else 1)
 
-    viewer = ViewerServer(companion, cfg, port=args.port)
+    use_native_audio = (mode == "desktop") and bool(cfg.get("overlay", {}).get("native_audio", True))
+    viewer = ViewerServer(companion, cfg, port=args.port, native_audio=use_native_audio)
     url = viewer.start()
     companion.set_speech_callback(
         lambda wav_path, mood, subtitle: viewer.enqueue_clip(
-            wav_path, mood=mood, subtitle=subtitle, wait_for_done=(args.mode in ("ptt", "vad"))
+            wav_path, mood=mood, subtitle=subtitle, wait_for_done=(mode in ("ptt", "vad"))
         )
     )
 
-    print(f"[viewer] CAPRI 3D companion stage: {url}")
-    print("[viewer] Click once on the avatar page to unlock browser audio. Press Cmd/Ctrl+Shift+K for the Relic Console.")
+    print(f"[capri] Companion server ready on {url} (mode: {mode}, brain: {cfg['llm_provider']}/{cfg['model']})")
 
-    if args.overlay:
+    if mode == "desktop":
+        print("[capri] Launching native transparent taskbar-perched CAPRI companion...")
         launch_overlay(url, cfg)
         viewer.stop()
         return
 
-    if cfg.get("viewer", {}).get("auto_open_browser", True) and not args.no_browser:
+    if not args.no_browser:
         try:
             webbrowser.open(url)
         except Exception:
             pass
 
-    if args.mode == "web":
-        print("[capri] Running in web mode (use the on-screen mic or chat bar). Press Ctrl+C to quit.")
+    if mode == "web":
+        print("[capri] Running in web mode. Press Ctrl+C to quit.")
         try:
             while True:
                 time.sleep(1)
@@ -100,7 +107,7 @@ def main() -> None:
             viewer.stop()
             return
 
-    if args.mode == "text":
+    if mode == "text":
         print("[capri] Text mode ready. Type a message, /capri ..., or /t3 ... (Ctrl+C to quit).")
         while True:
             try:
@@ -114,12 +121,11 @@ def main() -> None:
                 viewer.stop()
                 return
 
-    # Voice loop: push-to-talk (ptt) or hands-free (vad)
-    print(f"[capri] Voice mode ({args.mode}) active. Ctrl+C to quit.")
+    print(f"[capri] Voice mode ({mode}) active. Ctrl+C to quit.")
     while True:
         try:
-            companion.set_avatar_state("listening", mood="relaxed", subtitle="Listening...")
-            recording = asr.record_vad(cfg) if args.mode == "vad" else asr.record_push_to_talk()
+            companion.set_avatar_state("listening", mood="surprised", subtitle="Listening...")
+            recording = asr.record_vad(cfg) if mode == "vad" else asr.record_push_to_talk()
             if not recording:
                 continue
             res = companion.handle_voice_wav(recording, speak_reply=True)

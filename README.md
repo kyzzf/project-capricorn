@@ -10,14 +10,14 @@
 
 ## What CAPRI Can Do
 
-| Capability | Default (100% Local & Free) | Optional Alternatives |
+| Capability | Default | Optional Alternatives |
 | --- | --- | --- |
-| **3D On-Screen Avatar** | Three.js + `@pixiv/three-vrm` (`character_files/sample_avatar.vrm`) with multi-viseme lip-sync, auto-blink, breathing, eye tracking, mood expressions, and stage modes (`cyber`, `light`, `transparent`, `chroma`) | Native always-on-top transparent desktop floating window (`--overlay` via `pywebview`) |
-| **Ears (Speech-to-Text)** | **Faster-Whisper** (`base.en`, CPU `int8` or CUDA) — browser mic button, terminal push-to-talk, or hands-free VAD | Free Groq Whisper (`--asr groq`) or text-only (`--mode text`) |
-| **Brain (Conversation)** | **Ollama** (`qwen2.5:3b` or any pulled local model at `127.0.0.1:11434`) | LM Studio / `llama-server` (`openai_compat`), T3 Code thread (`--llm t3`), or zero-LLM deterministic mode |
-| **Voice (Text-to-Speech)** | **Kokoro-82M ONNX** (local CPU neural voice, auto-downloads ~80 MB once) with automatic **System OS TTS** fallback (macOS `say`, Windows SAPI, Linux `espeak-ng`) | Local **GPT-SoVITS** voice cloning (`character_files/main_sample.wav`) or free **Edge Neural TTS** (`--tts edge`) |
+| **3D Desktop Companion** | Native transparent always-on-top taskbar-perched desktop app (`pywebview`, no browser tab) rendering a custom 3D neon-green/black **CAPRI** construct (`character_files/capri_reference.jpg`) with live zigzag mouth lip-sync | Optional `.vrm` humanoid mode (`--avatar vrm`) using `character_files/sample_avatar.vrm` from `rayenfeng/riko_project` |
+| **Brain (Sandboxed)** | **Claude Haiku via terminal CLI** (`claude -p --model haiku --tools ""`) — cannot touch files or run commands; ONLY chats and optionally prompts **T3 Code** | Local free **Ollama** (`--llm ollama`), LM Studio / `llama-server` (`openai_compat`), or offline deterministic mode |
+| **Ears (Speech-to-Text)** | **Faster-Whisper** (`base.en`, local CPU `int8` or CUDA) — native desktop mic button, terminal push-to-talk, or hands-free VAD | Free Groq Whisper (`--asr groq`) or text-only (`--mode text`) |
+| **Voice (Text-to-Speech)** | **Kokoro-82M ONNX** (100% local, free CPU neural voice) with automatic **System OS TTS** fallback and native speaker playback (no browser autoplay click needed) | Local **GPT-SoVITS** voice cloning (`character_files/main_sample.wav`) or free **Edge Neural TTS** (`--tts edge`) |
 | **Cognitive Core** | **SOULKILLER** (11 Engrams, `REFLEX`→`COUNCIL`), **MIKOSHI** (6-tier SQLite memory), **BLACKWALL** (4 autonomy levels, budgets, audit log), 12-state Task Queue & Decision Queue | Everything persisted locally in `data/capri.sqlite` |
-| **T3 Code Bridge** | Standalone external adapter (`capri/t3_bridge.py`) calling the official `t3` CLI (`t3 status`, `t3 thread list/show/start/send`, `t3 workflow list`) | Works alongside any installed T3 Code desktop app or server |
+| **T3 Code Bridge** | Standalone external adapter (`capri/t3_bridge.py`) calling the official `t3` CLI (`t3 status`, `t3 thread list/show/start/send`, `t3 workflow list`) — the **only** real action CAPRI can trigger | Works alongside any installed T3 Code desktop app or server |
 
 ---
 

@@ -17,7 +17,7 @@ def test_viewer_server_endpoints_and_lip_sync_queue(tmp_path: Path):
     cfg["asr"] = "none"
 
     companion = CapriCompanion(cfg, db_path=str(tmp_path / "capri.sqlite"))
-    viewer = ViewerServer(companion, cfg, host="127.0.0.1", port=0)
+    viewer = ViewerServer(companion, cfg, host="127.0.0.1", port=0, native_audio=False)
     base = viewer.start()
     companion.set_speech_callback(lambda wav_path, mood, subtitle: viewer.enqueue_clip(wav_path, mood=mood, subtitle=subtitle, wait_for_done=False))
 

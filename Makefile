@@ -4,10 +4,10 @@ install:
 	uv sync
 
 install-all:
-	uv sync --extra overlay --extra edge --extra dev
+	uv sync --extra edge --extra dev
 
 run:
-	uv run main.py
+	uv run main.py --mode desktop
 
 web:
 	uv run main.py --mode web
@@ -16,7 +16,7 @@ text:
 	uv run main.py --mode text
 
 overlay:
-	uv run --extra overlay main.py --overlay
+	uv run main.py --mode desktop
 
 test:
 	uv run --extra dev pytest -v

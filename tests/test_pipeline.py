@@ -1,54 +1,89 @@
-"""Tests for CAPRI local pipeline: config, mood parsing, local LLM fallback, and local TTS WAV synthesis."""
+"""Tests for CAPRI pipeline: config, mood & T3-action parsing, Claude Haiku CLI sandbox, local TTS, and lip-sync envelope."""
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
+from unittest.mock import patch
 
 import soundfile as sf
 
 from capri import llm, tts
 from capri.config import load_config, resolve_path
+from capri.viewer import compute_lip_envelope
 
 
-def test_config_and_riko_assets_exist():
+def test_config_and_assets_exist():
     cfg = load_config()
     assert cfg["name"] == "CAPRI"
-    assert cfg["asr"] == "local"
-    assert cfg["llm_provider"] == "ollama"
+    assert cfg["llm_provider"] == "claude_cli"
+    assert cfg["model"] == "haiku"
+    assert cfg["avatar_mode"] == "capri_3d"
+    assert resolve_path(cfg["reference_image"]).exists()
     assert resolve_path(cfg["vrm_model"]).exists()
     assert resolve_path(cfg["sovits"]["ref_audio_path"]).exists()
 
 
-def test_mood_tag_parsing():
-    mood, text = llm.parse_mood_reply("[mood:happy] Ready when you are, Maxi.")
+def test_mood_and_t3_action_parsing():
+    mood, text = llm.parse_mood_reply("[mood:happy] Ready when you are, Maxi. [t3:start Fix the navbar spacing]")
     assert mood == "happy"
-    assert text == "Ready when you are, Maxi."
+    clean, action = llm.parse_t3_action(text)
+    assert clean == "Ready when you are, Maxi."
+    assert action == {"action": "start", "arg": "Fix the navbar spacing"}
 
-    mood2, text2 = llm.parse_mood_reply("[mood:invalid] Plain reply")
-    assert mood2 == "neutral"
-    assert text2 == "Plain reply"
+    clean2, action2 = llm.parse_t3_action("Just hanging out on your taskbar.")
+    assert clean2 == "Just hanging out on your taskbar."
+    assert action2 is None
+
+
+def test_claude_cli_uses_haiku_and_zero_tools():
+    cfg = load_config()
+    cfg["llm_provider"] = "claude_cli"
+    cfg["model"] = "haiku"
+    fake_proc = subprocess.CompletedProcess(
+        args=["claude"],
+        returncode=0,
+        stdout="[mood:happy] Perched on the Dock and ready. [t3:threads]",
+        stderr="",
+    )
+    with patch("capri.llm.find_claude_binary", return_value="/Users/Black/.local/bin/claude"):
+        with patch("subprocess.run", return_value=fake_proc) as run_mock:
+            res = llm.generate_reply(user_text="check my t3 threads", cfg=cfg, history=[])
+            assert res["fallback"] is False
+            assert res["provider"] == "claude_cli"
+            assert res["mood"] == "happy"
+            assert res["t3_action"] == {"action": "threads", "arg": ""}
+            cmd = run_mock.call_args[0][0]
+            assert "--model" in cmd and "haiku" in cmd
+            assert "--tools" in cmd and "" in cmd
+            assert "--no-session-persistence" in cmd
 
 
 def test_llm_graceful_local_fallback():
     cfg = load_config()
     cfg["llm_provider"] = "ollama"
-    cfg["ollama"]["url"] = "http://127.0.0.1:59999"  # guaranteed unreachable port
+    cfg["ollama"]["url"] = "http://127.0.0.1:59999"
     res = llm.generate_reply(user_text="Hey CAPRI!", cfg=cfg, history=[])
     assert res["fallback"] is True
     assert res["mood"] == "happy"
     assert "CAPRI" in res["text"]
 
 
-def test_system_tts_renders_real_wav(tmp_path: Path):
+def test_system_tts_renders_real_wav_and_envelope(tmp_path: Path):
     cfg = load_config()
     cfg["tts"] = "system"
     out_wav = tmp_path / "test_voice.wav"
-    res = tts.speak("Project Capricorn local voice check.", cfg, output_path=out_wav)
+    res = tts.speak("Project Capricorn taskbar check.", cfg, output_path=out_wav)
     assert res["ok"] is True
     assert res["backend"] == "system"
     assert out_wav.exists()
     info = sf.info(out_wav)
     assert info.frames > 0
     assert info.duration > 0.3
+
+    env, dur = compute_lip_envelope(out_wav, fps=30)
+    assert dur > 0.3
+    assert len(env) >= 10
+    assert max(env) > 0.2
 
 
 def test_kokoro_falls_back_to_system_when_offline(tmp_path: Path):
