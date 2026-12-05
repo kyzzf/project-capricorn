@@ -53,13 +53,26 @@ def test_claude_cli_uses_haiku_and_zero_tools():
             assert res["mood"] == "happy"
             assert res["t3_action"] == {"action": "threads", "arg": ""}
             cmd = run_mock.call_args[0][0]
+            kwargs = run_mock.call_args[1]
             assert "--model" in cmd and "haiku" in cmd
             assert "--tools" in cmd and "" in cmd
             assert "--no-session-persistence" in cmd
+            assert kwargs.get("encoding") == "utf-8"
+            assert "check my t3 threads" in (kwargs.get("input") or "")
+
+    # Windows .cmd shim collapses system-prompt newlines so cmd.exe does not truncate argv
+    with patch("capri.llm.find_claude_binary", return_value=r"C:\Users\Maxi\AppData\Roaming\npm\claude.cmd"):
+        with patch("subprocess.run", return_value=fake_proc) as run_mock:
+            res_win = llm.generate_reply(user_text="hi", cfg=cfg, history=[])
+            assert res_win["fallback"] is False
+            win_cmd = run_mock.call_args[0][0]
+            sys_idx = win_cmd.index("--system-prompt")
+            assert "\n" not in win_cmd[sys_idx + 1]
 
 
 def test_llm_graceful_local_fallback():
     cfg = load_config()
+    cfg["language"] = "en"
     cfg["llm_provider"] = "ollama"
     cfg["ollama"]["url"] = "http://127.0.0.1:59999"
     res = llm.generate_reply(user_text="Hey CAPRI!", cfg=cfg, history=[])

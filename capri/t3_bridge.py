@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import shutil
 import subprocess
 from pathlib import Path
@@ -34,11 +35,27 @@ class T3Bridge:
         candidates = [
             Path.home() / ".local" / "bin" / "t3",
             Path.home() / ".local" / "bin" / "t3.exe",
+            Path.home() / ".local" / "bin" / "t3.cmd",
             Path("/usr/local/bin/t3"),
             Path("/opt/homebrew/bin/t3"),
         ]
+        if platform.system() == "Windows":
+            appdata = os.environ.get("APPDATA")
+            local_appdata = os.environ.get("LOCALAPPDATA")
+            if appdata:
+                candidates.extend([
+                    Path(appdata) / "npm" / "t3.cmd",
+                    Path(appdata) / "npm" / "t3.exe",
+                ])
+            if local_appdata:
+                candidates.extend([
+                    Path(local_appdata) / "Programs" / "T3 Code" / "t3.exe",
+                    Path(local_appdata) / "Programs" / "t3" / "t3.exe",
+                    Path(local_appdata) / "t3" / "t3.exe",
+                    Path(local_appdata) / "Microsoft" / "WinGet" / "Links" / "t3.exe",
+                ])
         for candidate in candidates:
-            if candidate.exists() and os.access(candidate, os.X_OK):
+            if candidate.exists() and (platform.system() == "Windows" or os.access(candidate, os.X_OK)):
                 return str(candidate)
         return None
 
@@ -53,17 +70,25 @@ class T3Bridge:
         if not self.is_available():
             return {
                 "ok": False,
-                "error": "T3 Code CLI (`t3`) not found. Install T3 Code or set `t3.binary` in character_config.yaml.",
+                "error": "T3 Code CLI (`t3`) not found. Install T3 Code or set `t3.binary` in config/app.yaml.",
             }
         cmd = [self._resolved_binary, *args]
+        extra: dict[str, Any] = {}
+        if platform.system() == "Windows":
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            if flags:
+                extra["creationflags"] = flags
         try:
             proc = subprocess.run(
                 cmd,
                 input=input_text,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout or self.timeout,
                 check=False,
+                **extra,
             )
         except subprocess.TimeoutExpired:
             return {"ok": False, "error": f"`t3 {' '.join(args[:2])}` timed out after {timeout or self.timeout}s."}

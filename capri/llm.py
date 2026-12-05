@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -57,17 +58,40 @@ def parse_t3_action(text: str) -> tuple[str, dict[str, str] | None]:
     return cleaned, {"action": action, "arg": arg}
 
 
+def _hidden_subprocess_kwargs() -> dict[str, Any]:
+    if platform.system() == "Windows":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        if flags:
+            return {"creationflags": flags}
+    return {}
+
+
 def find_claude_binary(cfg: dict[str, Any]) -> str | None:
     name = str(cfg.get("claude_cli", {}).get("binary", "claude"))
     found = shutil.which(name)
     if found:
         return found
-    for candidate in (
+    candidates: list[Path] = [
         Path.home() / ".local" / "bin" / "claude",
+        Path.home() / ".local" / "bin" / "claude.exe",
         Path("/usr/local/bin/claude"),
         Path("/opt/homebrew/bin/claude"),
-    ):
-        if candidate.exists() and os.access(candidate, os.X_OK):
+    ]
+    if platform.system() == "Windows":
+        appdata = os.environ.get("APPDATA")
+        local_appdata = os.environ.get("LOCALAPPDATA")
+        if appdata:
+            candidates.extend([
+                Path(appdata) / "npm" / "claude.cmd",
+                Path(appdata) / "npm" / "claude.exe",
+            ])
+        if local_appdata:
+            candidates.extend([
+                Path(local_appdata) / "Programs" / "claude" / "claude.exe",
+                Path(local_appdata) / "Microsoft" / "WinGet" / "Links" / "claude.exe",
+            ])
+    for candidate in candidates:
+        if candidate.exists() and (platform.system() == "Windows" or os.access(candidate, os.X_OK)):
             return str(candidate)
     return None
 
@@ -224,19 +248,26 @@ def _call_claude_cli(
     env = dict(os.environ)
     env.pop("CLAUDECODE", None)
 
+    # Windows .cmd/.bat shims break on embedded newlines inside CLI arguments — collapse safely.
+    safe_sys_prompt = " ".join(system_prompt.splitlines()) if binary.lower().endswith((".cmd", ".bat")) else system_prompt
+
     cmd = [binary, "-p", "--model", model]
     if ccfg.get("disable_tools", True):
         cmd.extend(["--tools", ""])
-    cmd.extend(["--no-session-persistence", "--system-prompt", system_prompt, "\n".join(lines)])
+    cmd.extend(["--no-session-persistence", "--system-prompt", safe_sys_prompt])
 
     proc = subprocess.run(
         cmd,
+        input="\n".join(lines),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
         cwd=tempfile.gettempdir(),
         env=env,
         check=False,
+        **_hidden_subprocess_kwargs(),
     )
     if proc.returncode != 0:
         raise RuntimeError((proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()[:220])

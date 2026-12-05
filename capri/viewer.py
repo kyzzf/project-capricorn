@@ -188,13 +188,31 @@ class ViewerServer:
     @staticmethod
     def _play_on_speakers(wav_path: Path) -> None:
         try:
-            if platform.system() == "Darwin" and shutil.which("afplay"):
+            sys_name = platform.system()
+            if sys_name == "Darwin" and shutil.which("afplay"):
                 subprocess.run(["afplay", str(wav_path)], check=False, capture_output=True)
                 return
-            import sounddevice as sd
-            data, sr = sf.read(wav_path)
-            sd.play(data, sr)
-            sd.wait()
+            if sys_name == "Windows":
+                try:
+                    import winsound
+                    winsound.PlaySound(str(wav_path), winsound.SND_FILENAME)
+                    return
+                except Exception:
+                    pass
+            try:
+                import sounddevice as sd
+                data, sr = sf.read(wav_path)
+                sd.play(data, sr)
+                sd.wait()
+                return
+            except Exception:
+                if sys_name == "Linux":
+                    for player in ("pw-play", "paplay", "aplay"):
+                        bin_path = shutil.which(player)
+                        if bin_path:
+                            subprocess.run([bin_path, str(wav_path)], check=False, capture_output=True)
+                            return
+                raise
         except Exception as exc:
             print(f"[viewer] speaker playback skipped ({exc})")
 

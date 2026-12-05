@@ -28,16 +28,27 @@
 
 ---
 
-## Quick Start
+## Quick Start (Windows, macOS & Linux)
 
 ```bash
 uv sync
 uv run main.py --check
-uv run main.py                   # Full-screen transparent click-through desktop companion
-uv run --extra dev pytest -v     # Run full test suite (19 tests)
+uv run main.py                   # Transparent click-through desktop companion
+uv run --extra dev pytest -v     # Run full test suite
 ```
 
-Double-click `launchers/Project Capricorn (CAPRI).command` from Finder on macOS to launch Capri directly onto your taskbar.
+### Platform Launchers & Notes
+
+- **Windows 10 / 11:**
+  - Double-click [`launch_windows.bat`](./launch_windows.bat) (background, no terminal window) or run `.\launch_windows.ps1` in PowerShell for live logs.
+  - Uses Edge WebView2 (`pywebview`) with Win32 `WS_EX_LAYERED` + 30Hz `WS_EX_TRANSPARENT` DPI-aware click-through, `winsound` / `sounddevice` native audio, `CREATE_NO_WINDOW` subprocess execution, and auto-detects `claude.exe`/`claude.cmd` + `t3.exe`/`t3.cmd`.
+  - Requires Microsoft Edge WebView2 Runtime (pre-installed on Windows 11 and modern Windows 10).
+- **macOS (Apple Silicon & Intel x86_64):**
+  - Double-click [`launch_macos.command`](./launch_macos.command) (or `launchers/Project Capricorn (CAPRI).command` in the vault).
+  - Uses Cocoa AppKit main-thread `NSRunLoop.mainRunLoop()` 30Hz `setIgnoresMouseEvents_` click-through and `afplay` native audio.
+- **Linux (X11 & Wayland):**
+  - Run `./launch_linux.sh`.
+  - For true compositor-level click-through via GTK3 + WebKitGTK (`input_shape_combine_region`), install system GTK/WebKitGTK Python bindings (e.g. Debian/Ubuntu: `sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 python3-cairo espeak-ng`). If GTK/cairo input-shape is unavailable, CAPRI automatically falls back to a safe bottom-right corner overlay window so desktop clicks are never blocked.
 
 ---
 

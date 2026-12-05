@@ -12,6 +12,7 @@ from capri.viewer import ViewerServer
 
 def test_viewer_server_endpoints_and_lip_sync_queue(tmp_path: Path):
     cfg = load_config()
+    cfg["language"] = "en"
     cfg["llm_provider"] = "deterministic"
     cfg["tts"] = "system"
     cfg["asr"] = "none"

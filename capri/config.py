@@ -60,6 +60,8 @@ def load_config(config_dir: Path | str | None = None) -> dict[str, Any]:
         app.setdefault("brain", {}).setdefault("openai_compat", {})["base_url"] = os.getenv("CAPRI_LLM_BASE_URL", "").rstrip("/")
     if os.getenv("T3CODE_HOME") and not app.get("t3", {}).get("base_dir"):
         app.setdefault("t3", {})["base_dir"] = os.getenv("T3CODE_HOME", "")
+    if os.getenv("CAPRI_T3_PROJECT"):
+        app.setdefault("t3", {})["default_project"] = os.getenv("CAPRI_T3_PROJECT", "")
 
     brain = app.get("brain", {})
     asr_cfg = app.get("asr", {})

@@ -97,6 +97,6 @@ kits:
 t3:
   enabled: true
   binary: t3
-  default_project: /Users/Black/Agent/c
+  default_project: .        # Portable default (or set CAPRI_T3_PROJECT / edit in Config tab)
   base_dir: ""
   timeout: 45

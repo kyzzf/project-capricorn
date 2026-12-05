@@ -9,7 +9,7 @@ from capri.companion import CapriCompanion
 from capri.config import load_config
 from capri.i18n import LanguagePack
 from capri.kits import KitManager
-from capri.overlay import _OverlayBridge, point_in_hit_rects, sanitize_hit_rects
+from capri.overlay import _OverlayBridge, physical_to_local_logical, point_in_hit_rects, sanitize_hit_rects
 from capri.viewer import ViewerServer
 
 
@@ -91,6 +91,11 @@ def test_clickthrough_hit_rect_geometry():
     assert bridge.should_capture_mouse(10, 10, mouse_pressed=True) is True
     assert bridge.should_capture_mouse(10, 10, mouse_pressed=False) is False
     assert bridge.should_capture_mouse(2000, 1000, mouse_pressed=False) is True
+
+    # Windows DPI scaling conversion: 150% scaling maps physical (3000, 1500) -> logical (2000, 1000)
+    lx, ly = physical_to_local_logical(3000, 1500, 0, 0, dpi_scale=1.5)
+    assert lx == 2000.0 and ly == 1000.0
+    assert bridge.should_capture_mouse(lx, ly, mouse_pressed=False) is True
 
 
 def test_kit_dev_http_endpoints_and_interactions(tmp_path: Path):

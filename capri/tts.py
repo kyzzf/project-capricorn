@@ -242,14 +242,26 @@ def _render_system_tts(text: str, scfg: dict[str, Any], target: Path) -> float:
 
     if system == "Windows":
         rate = int(scfg.get("windows_rate", 1))
-        escaped = text.replace("'", "''")
+        escaped_text = text.replace("'", "''")
+        escaped_path = str(target).replace("'", "''")
         ps_script = (
             "Add-Type -AssemblyName System.Speech; "
             "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-            f"$s.Rate = {rate}; $s.SetOutputToWaveFile('{str(target)}'); "
-            f"$s.Speak('{escaped}'); $s.Dispose();"
+            "$v = $s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Gender -eq 'Female' -or $_.VoiceInfo.Name -match 'Zira|Hazel|Eva|Jenny' } | Select-Object -First 1; "
+            "if ($v) { $s.SelectVoice($v.VoiceInfo.Name) }; "
+            f"$s.Rate = {rate}; $s.SetOutputToWaveFile('{escaped_path}'); "
+            f"$s.Speak('{escaped_text}'); $s.Dispose();"
         )
-        subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], check=True, capture_output=True)
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        extra = {"creationflags": flags} if flags else {}
+        subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            **extra,
+        )
         return float(sf.info(target).duration)
 
     espeak = shutil.which("espeak-ng") or shutil.which("espeak")
@@ -258,4 +270,9 @@ def _render_system_tts(text: str, scfg: dict[str, Any], target: Path) -> float:
         subprocess.run([espeak, "-v", voice, "-w", str(target), text], check=True, capture_output=True)
         return float(sf.info(target).duration)
 
-    raise RuntimeError("No system TTS engine found.")
+    pico = shutil.which("pico2wave")
+    if pico:
+        subprocess.run([pico, "-w", str(target), text], check=True, capture_output=True)
+        return float(sf.info(target).duration)
+
+    raise RuntimeError("No system TTS engine found (install espeak-ng on Linux or keep Kokoro enabled).")
