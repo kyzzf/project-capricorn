@@ -5,6 +5,7 @@ cd /d "%~dp0"
 set "PID_FILE=%TEMP%\capri-companion.pid"
 set "LOG_FILE=%TEMP%\capri-companion.log"
 
+if exist "%USERPROFILE%\.local\bin\uv.exe" set "PATH=%USERPROFILE%\.local\bin;%PATH%"
 where uv >nul 2>nul
 if errorlevel 1 (
     echo [CAPRI] `uv` was not found on PATH.

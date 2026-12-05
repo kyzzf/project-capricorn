@@ -13,6 +13,9 @@ if (Test-Path $pidFile) {
     Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
 }
 
+if (Test-Path "$env:USERPROFILE\.local\bin\uv.exe") {
+    $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+}
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
     Write-Error "uv not found on PATH. Install it with: irm https://astral.sh/uv/install.ps1 | iex"
     exit 1
