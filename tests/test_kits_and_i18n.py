@@ -9,7 +9,7 @@ from capri.companion import CapriCompanion
 from capri.config import load_config
 from capri.i18n import LanguagePack
 from capri.kits import KitManager
-from capri.overlay import point_in_hit_rects
+from capri.overlay import _OverlayBridge, point_in_hit_rects, sanitize_hit_rects
 from capri.viewer import ViewerServer
 
 
@@ -79,6 +79,18 @@ def test_clickthrough_hit_rect_geometry():
     assert point_in_hit_rects(150, 350, rects) is True
     assert point_in_hit_rects(50, 50, rects) is False
     assert point_in_hit_rects(260, 350, rects) is False
+
+    # Bogus fullscreen hit rect must be rejected so desktop clicks are never swallowed
+    safe = sanitize_hit_rects([{"x": 0, "y": 0, "w": 2560, "h": 1317}, {"x": 1900, "y": 900, "w": 240, "h": 380}], 2560, 1317)
+    assert len(safe) == 1
+    assert safe[0]["x"] == 1900
+
+    # Drag force-capture auto-releases if mouse button is not physically pressed
+    bridge = _OverlayBridge(0, 25, 2560, 1317, 1440)
+    bridge.set_hit_rects(safe, force_capture=True)
+    assert bridge.should_capture_mouse(10, 10, mouse_pressed=True) is True
+    assert bridge.should_capture_mouse(10, 10, mouse_pressed=False) is False
+    assert bridge.should_capture_mouse(2000, 1000, mouse_pressed=False) is True
 
 
 def test_kit_dev_http_endpoints_and_interactions(tmp_path: Path):

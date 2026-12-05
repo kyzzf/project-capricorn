@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import platform
 import threading
+import time
 import webbrowser
 from typing import Any
 
@@ -44,6 +45,32 @@ def get_usable_screen_bounds() -> tuple[int, int, int, int, int]:
     return 0, 25, 1440, 820, 900
 
 
+def sanitize_hit_rects(
+    rects: list[dict[str, float]] | None,
+    win_w: int,
+    win_h: int,
+) -> list[dict[str, float]]:
+    """Reject empty or bogus full-screen rects so an overlay can NEVER swallow the entire desktop."""
+    clean: list[dict[str, float]] = []
+    max_w = max(480.0, float(win_w) * 0.72)
+    max_h = max(480.0, float(win_h) * 0.85)
+    for r in rects or []:
+        try:
+            rx = float(r.get("x", 0))
+            ry = float(r.get("y", 0))
+            rw = float(r.get("w", 0))
+            rh = float(r.get("h", 0))
+        except (TypeError, ValueError):
+            continue
+        if rw <= 1 or rh <= 1:
+            continue
+        # Fail-safe: never allow a single hit rect to cover most of the monitor
+        if rw > max_w and rh > max_h:
+            continue
+        clean.append({"x": rx, "y": ry, "w": rw, "h": rh})
+    return clean
+
+
 def point_in_hit_rects(px: float, py: float, rects: list[dict[str, float]]) -> bool:
     """Pure hit-test helper (unit-tested independently of OS window APIs)."""
     for r in rects:
@@ -70,16 +97,26 @@ class _OverlayBridge:
         self._rects: list[dict[str, float]] = []
         self._force_capture: bool = False
         self._ignoring: bool = True
+        self.tick_count: int = 0
+        self.clickthrough_active: bool = False
 
     def set_hit_rects(self, rects: list[dict[str, float]], force_capture: bool = False) -> None:
+        safe = sanitize_hit_rects(rects, self.win_w, self.win_h)
         with self._lock:
-            self._rects = list(rects or [])
+            self._rects = safe
             self._force_capture = bool(force_capture)
 
-    def should_capture_mouse(self, local_x: float, local_y: float) -> bool:
+    def clear_force_capture(self) -> None:
+        with self._lock:
+            self._force_capture = False
+
+    def should_capture_mouse(self, local_x: float, local_y: float, mouse_pressed: bool = True) -> bool:
         with self._lock:
             if self._force_capture:
-                return True
+                if mouse_pressed:
+                    return True
+                # Fail-safe: mouse button released outside window -> never stay stuck capturing!
+                self._force_capture = False
             if not self._rects:
                 return False
             return point_in_hit_rects(local_x, local_y, self._rects)
@@ -89,52 +126,111 @@ class _OverlayBridge:
             self.window.destroy()
 
 
+def _resolve_macos_nswindow(window: Any) -> Any:
+    """Reliably fetch the Cocoa NSWindow for a pywebview Window across pywebview versions."""
+    native = getattr(window, "native", None)
+    if native is not None:
+        return native
+    try:
+        from webview.platforms import cocoa as wv_cocoa
+        bv = wv_cocoa.BrowserView.instances.get(getattr(window, "uid", None))
+        if bv is not None and getattr(bv, "window", None) is not None:
+            return bv.window
+    except Exception:
+        pass
+    return None
+
+
 def _install_macos_clickthrough(window: Any, bridge: _OverlayBridge, hz: int = 30) -> None:
+    """Install macOS Cocoa click-through GUARANTEED on the main AppKit thread & main RunLoop."""
     if platform.system() != "Darwin":
         return
+
+    # Wait briefly (from pywebview's worker thread) for the Cocoa NSWindow to exist
+    native = None
+    deadline = time.monotonic() + 8.0
+    while native is None and time.monotonic() < deadline:
+        native = _resolve_macos_nswindow(window)
+        if native is None:
+            time.sleep(0.03)
+
+    if native is None:
+        print("[overlay] ERROR: Could not resolve macOS NSWindow; closing window to avoid blocking clicks.", flush=True)
+        try:
+            window.destroy()
+        except Exception:
+            pass
+        return
+
     try:
         import AppKit
         import Foundation
         import objc
+        from PyObjCTools import AppHelper
 
-        native = getattr(window, "native", None)
-        if native is None:
-            return
+        def _setup_on_main_thread() -> None:
+            try:
+                native.setHasShadow_(False)
+                native.setOpaque_(False)
+                native.setBackgroundColor_(AppKit.NSColor.clearColor())
+                native.setLevel_(AppKit.NSFloatingWindowLevel)
+                native.setHidesOnDeactivate_(False)
+                # CanJoinAllSpaces (1 << 0) | FullScreenAuxiliary (1 << 8)
+                native.setCollectionBehavior_((1 << 0) | (1 << 8))
+                # Start strictly click-through everywhere until cursor enters Capri's tight hit box!
+                native.setIgnoresMouseEvents_(True)
+                bridge._ignoring = True
 
-        native.setHasShadow_(False)
-        native.setOpaque_(False)
-        native.setBackgroundColor_(AppKit.NSColor.clearColor())
-        native.setLevel_(AppKit.NSFloatingWindowLevel)
-        # CanJoinAllSpaces (1 << 0) | FullScreenAuxiliary (1 << 8)
-        native.setCollectionBehavior_((1 << 0) | (1 << 8))
-        native.setIgnoresMouseEvents_(True)
+                class _HitPoller(Foundation.NSObject):
+                    def tick_(self, _timer):
+                        try:
+                            bridge.tick_count += 1
+                            pt = AppKit.NSEvent.mouseLocation()
+                            pressed = int(AppKit.NSEvent.pressedMouseButtons()) != 0
+                            wframe = native.frame()
+                            local_x = float(pt.x - wframe.origin.x)
+                            local_y = float((wframe.origin.y + wframe.size.height) - pt.y)
+                            capture = bridge.should_capture_mouse(local_x, local_y, mouse_pressed=pressed)
+                            want_ignore = not capture
+                            if want_ignore != bridge._ignoring:
+                                bridge._ignoring = want_ignore
+                                native.setIgnoresMouseEvents_(want_ignore)
+                        except Exception:
+                            # Fail-safe: on any error, always stay click-through!
+                            if not bridge._ignoring:
+                                bridge._ignoring = True
+                                native.setIgnoresMouseEvents_(True)
 
-        class _HitPoller(Foundation.NSObject):
-            def tick_(self, _timer):
+                poller = _HitPoller.alloc().init()
+                interval = 1.0 / max(10, min(60, hz))
+                timer = Foundation.NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats_(
+                    interval,
+                    poller,
+                    objc.selector(_HitPoller.tick_, signature=b"v@:@"),
+                    None,
+                    True,
+                )
+                # Attach directly to the MAIN AppKit RunLoop in CommonModes so it runs reliably at 30Hz!
+                Foundation.NSRunLoop.mainRunLoop().addTimer_forMode_(
+                    timer, Foundation.NSRunLoopCommonModes
+                )
+                bridge._macos_poller = poller
+                bridge._macos_timer = timer
+                bridge.clickthrough_active = bool(native.ignoresMouseEvents())
+                print(
+                    f"[overlay] macOS click-through active (ignoresMouseEvents={bridge.clickthrough_active}, {hz}Hz main RunLoop)",
+                    flush=True,
+                )
+            except Exception as exc:
+                print(f"[overlay] macOS main-thread click-through setup error: {exc}", flush=True)
                 try:
-                    pt = AppKit.NSEvent.mouseLocation()
-                    # Convert global Cocoa bottom-left (pt.x, pt.y) -> window top-left local coords
-                    wframe = native.frame()
-                    local_x = float(pt.x - wframe.origin.x)
-                    local_y = float((wframe.origin.y + wframe.size.height) - pt.y)
-                    capture = bridge.should_capture_mouse(local_x, local_y)
-                    want_ignore = not capture
-                    if want_ignore != bridge._ignoring:
-                        bridge._ignoring = want_ignore
-                        native.setIgnoresMouseEvents_(want_ignore)
+                    native.setIgnoresMouseEvents_(True)
                 except Exception:
                     pass
 
-        poller = _HitPoller.alloc().init()
-        interval = 1.0 / max(10, min(60, hz))
-        timer = Foundation.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
-            interval, poller, objc.selector(_HitPoller.tick_, signature=b"v@:@"), None, True
-        )
-        # Keep strong references on the bridge so PyObjC never garbage-collects the timer
-        bridge._macos_poller = poller
-        bridge._macos_timer = timer
+        AppHelper.callAfter(_setup_on_main_thread)
     except Exception as exc:
-        print(f"[overlay] macOS click-through setup warning: {exc}")
+        print(f"[overlay] macOS click-through setup warning: {exc}", flush=True)
 
 
 def launch_overlay(url: str, cfg: dict[str, Any]) -> None:
@@ -179,8 +275,8 @@ def launch_overlay(url: str, cfg: dict[str, Any]) -> None:
     bridge.window = window
     hz = int(ocfg.get("hit_test_hz", 30))
 
-    def _on_loaded():
+    def _on_started():
         if fullscreen_ct:
             _install_macos_clickthrough(window, bridge, hz=hz)
 
-    webview.start(_on_loaded, debug=False)
+    webview.start(_on_started, debug=False)
