@@ -167,7 +167,7 @@ class _OverlayBridge:
     """JS-to-Python bridge receiving Capri's live hit-zone rects and drag/console capture lock."""
 
     def __init__(self, win_x: int, win_top_y: int, win_w: int, win_h: int, full_h: int):
-        self.window: Any = None
+        self._window: Any = None
         self.win_x = win_x
         self.win_top_y = win_top_y
         self.win_w = win_w
@@ -211,8 +211,8 @@ class _OverlayBridge:
 
     def quit_app(self) -> None:
         self._stop_event.set()
-        if self.window is not None:
-            self.window.destroy()
+        if self._window is not None:
+            self._window.destroy()
 
 
 def _resolve_macos_nswindow(window: Any) -> Any:
@@ -343,8 +343,17 @@ def _resolve_windows_hwnd(window: Any, title: str) -> tuple[int | None, Any]:
     return None, native
 
 
-def _install_windows_clickthrough(window: Any, bridge: _OverlayBridge, title: str, hz: int = 30) -> None:
+def _install_windows_clickthrough(
+    window: Any,
+    bridge: _OverlayBridge,
+    title: str,
+    hz: int = 30,
+    loaded_event: threading.Event | None = None,
+) -> None:
     """Install Windows Win32 + WebView2 transparency & 30Hz WS_EX_TRANSPARENT click-through."""
+    if loaded_event is not None:
+        loaded_event.wait(timeout=8.0)
+
     hwnd: int | None = None
     native: Any = None
     deadline = time.monotonic() + 8.0
@@ -376,11 +385,14 @@ def _install_windows_clickthrough(window: Any, bridge: _OverlayBridge, title: st
         SWP_NOMOVE = 0x0002
         SWP_NOSIZE = 0x0001
         SWP_NOACTIVATE = 0x0010
+        SW_HIDE = 0
+        SW_SHOWNOACTIVATE = 4
         VK_LBUTTON = 0x01
         # Unused chroma key #010203 (BGR = 0x00030201) — never appears in Capri's #07060d black body!
         KEY_COLOR_BGR = 0x00030201
 
-        # Apply WinForms transparency key + hide taskbar icon cleanly on the WinForms UI thread
+        # Set BackColor + TopMost only (neither recreates the WinForms handle);
+        # chroma transparency and taskbar hiding are handled directly via Win32 below.
         if native is not None:
             try:
                 import System
@@ -390,8 +402,6 @@ def _install_windows_clickthrough(window: Any, bridge: _OverlayBridge, title: st
                     try:
                         key_color = Color.FromArgb(255, 1, 2, 3)
                         native.BackColor = key_color
-                        native.TransparencyKey = key_color
-                        native.ShowInTaskbar = False
                         native.TopMost = True
                     except Exception:
                         pass
@@ -403,11 +413,18 @@ def _install_windows_clickthrough(window: Any, bridge: _OverlayBridge, title: st
             except Exception:
                 pass
 
-        # Apply Win32 layered + click-through + toolwindow + topmost immediately
+        # Refresh HWND in case WinForms updated it before WebView2 settled
+        refreshed_hwnd, _ = _resolve_windows_hwnd(window, title)
+        if refreshed_hwnd:
+            hwnd = refreshed_hwnd
+
+        # Apply Win32 layered + click-through + toolwindow (hides taskbar button) + topmost without recreating HWND
         cur_style = int(user32.GetWindowLongW(hwnd, GWL_EXSTYLE))
         base_style = cur_style | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+        user32.ShowWindow(hwnd, SW_HIDE)
         user32.SetWindowLongW(hwnd, GWL_EXSTYLE, base_style | WS_EX_TRANSPARENT)
         user32.SetLayeredWindowAttributes(hwnd, KEY_COLOR_BGR, 255, LWA_COLORKEY)
+        user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
         user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
 
         bridge._ignoring = True
@@ -575,8 +592,13 @@ def launch_overlay(url: str, cfg: dict[str, Any]) -> None:
         resizable=False,
         background_color="#010203" if sys_name == "Windows" else "#000000",
     )
-    bridge.window = window
+    bridge._window = window
     hz = int(ocfg.get("hit_test_hz", 30))
+    loaded_event = threading.Event()
+    try:
+        window.events.loaded += loaded_event.set
+    except Exception:
+        loaded_event.set()
 
     def _on_started() -> None:
         if not fullscreen_ct:
@@ -584,7 +606,7 @@ def launch_overlay(url: str, cfg: dict[str, Any]) -> None:
         if sys_name == "Darwin":
             _install_macos_clickthrough(window, bridge, hz=hz)
         elif sys_name == "Windows":
-            _install_windows_clickthrough(window, bridge, title=title, hz=hz)
+            _install_windows_clickthrough(window, bridge, title=title, hz=hz, loaded_event=loaded_event)
         elif sys_name == "Linux":
             _install_linux_clickthrough(window, bridge, hz=hz)
 
