@@ -10,10 +10,11 @@ paths:
   config_dir: config
   character_files_dir: character_files
 brain:
-  provider: claude_cli
-  model: haiku
-  fallback_provider: agy_cli
-  fallback_model: gemini-4-hydrogen-low
+  provider: agy_cli
+  model: gemini-4-hydrogen-low
+  fallback_provider: claude_cli
+  fallback_model: haiku
+  fast_replies_enabled: true
   history_limit: 20
   claude_cli:
     binary: claude
@@ -44,6 +45,9 @@ tts:
   backend: chatterbox
   fallback: kokoro
   muted: false
+  voice_cache_dir: models/voice_cache
+  use_voice_cache: true
+  thinking_voice_enabled: true
   chatterbox:
     model_dir: models/chatterbox/turbo
     repo_id: ResembleAI/chatterbox-turbo

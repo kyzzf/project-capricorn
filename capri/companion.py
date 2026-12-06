@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from capri import asr, llm, tts, vision
+from capri import asr, fast_replies, llm, tts, vision, voice_cache
 from capri.config import load_config, resolve_path, update_config_files
 from capri.core.blackwall import classify_action_risk
 from capri.core.commands import parse_command
@@ -57,34 +57,42 @@ class CapriCompanion:
         self._subtitle: str = ""
         self._last_updated: float = time.time()
         self._speech_callback: Any = None
-        self._tts_queue: queue.Queue[tuple[str, str, str | None]] = queue.Queue()
+        self._tts_queue: queue.Queue[tuple[str, str, str | None, str]] = queue.Queue()
         self._tts_seq = 0
         self._tts_worker = threading.Thread(target=self._tts_worker_loop, daemon=True, name="capri-tts-queue")
         self._tts_worker.start()
 
+        # Fire on_boot for any user-approved kit scripts
+        self.kits.invoke_hook("on_boot", self._hook_context())
+
     def _tts_worker_loop(self) -> None:
         while True:
-            text, mood, anim = self._tts_queue.get()
+            text, mood, anim, subtitle = self._tts_queue.get()
             try:
                 if self.cfg.get("tts_muted", False) or not text.strip():
                     continue
-                self._tts_seq = (self._tts_seq + 1) % 6
+                self._tts_seq = (self._tts_seq + 1) % 12
                 out_wav = tts.VOICE_FILE.parent / f"capri_clip_{self._tts_seq}.wav"
                 meta = tts.speak(text, self.cfg, output_path=out_wav)
                 if self._speech_callback is not None:
-                    self._speech_callback(meta["path"], mood, text, anim)
+                    self._speech_callback(meta["path"], mood, subtitle, anim)
             except Exception as exc:
                 print(f"[tts] async speak failed: {exc}", flush=True)
             finally:
                 self._tts_queue.task_done()
 
-    def enqueue_speech_async(self, text: str, *, mood: str = "happy", animation: str | None = None) -> None:
+    def enqueue_speech_async(
+        self,
+        text: str,
+        *,
+        mood: str = "happy",
+        animation: str | None = None,
+        show_subtitle: bool = True,
+    ) -> None:
         if not text or not text.strip() or self.cfg.get("tts_muted", False):
             return
-        self._tts_queue.put((text.strip(), mood, animation))
-
-        # Fire on_boot for any user-approved kit scripts
-        self.kits.invoke_hook("on_boot", self._hook_context())
+        clean = text.strip()
+        self._tts_queue.put((clean, mood, animation, clean if show_subtitle else ""))
 
     def _merge_kit_languages(self) -> None:
         for overlay in self.kits.collect_language_overlays(self.i18n.locale):
@@ -242,10 +250,13 @@ class CapriCompanion:
             "i18n": self.i18n.export_client_bundle(),
             "config_summary": {
                 "language": self.cfg.get("language", "en"),
-                "llm_provider": self.cfg.get("llm_provider", "claude_cli"),
-                "model": self.cfg.get("model", "haiku"),
-                "llm_fallback_provider": self.cfg.get("llm_fallback_provider", "agy_cli"),
-                "llm_fallback_model": self.cfg.get("llm_fallback_model", "gemini-4-hydrogen-low"),
+                "llm_provider": self.cfg.get("llm_provider", "agy_cli"),
+                "model": self.cfg.get("model", "gemini-4-hydrogen-low"),
+                "llm_fallback_provider": self.cfg.get("llm_fallback_provider", "claude_cli"),
+                "llm_fallback_model": self.cfg.get("llm_fallback_model", "haiku"),
+                "fast_replies_enabled": bool(self.cfg.get("fast_replies_enabled", True)),
+                "thinking_voice_enabled": bool(self.cfg.get("thinking_voice_enabled", True)),
+                "use_voice_cache": bool(self.cfg.get("use_voice_cache", True)),
                 "communication_style": self.cfg.get("communication_style", "wild"),
                 "asr": self.cfg.get("asr", "local"),
                 "tts": self.cfg.get("tts", "kokoro"),
@@ -308,7 +319,6 @@ class CapriCompanion:
 
         self.store.append_message("user", text, mood="neutral", source=source)
         self.store.bump_telemetry(turns=1)
-        self.set_avatar_state("thinking", mood="thinking", subtitle=self.i18n.t("ui.thinking"), animation="thinking")
 
         already_spoken_prefix: list[str] = []
 
@@ -329,20 +339,36 @@ class CapriCompanion:
                 }
         else:
             parsed = parse_command(text)
-            try:
-                outcome = self._execute_parsed(
-                    parsed,
+            fast_hit = None
+            if (
+                parsed.kind == "chat"
+                and not force_vision
+                and not vision.needs_screen_vision(text, self.cfg, force=False)
+            ):
+                fast_hit = fast_replies.match_fast_reply(
                     text,
-                    force_vision=force_vision,
-                    enable_streaming=async_tts,
-                    speak_early=(speak_reply and async_tts and not self.cfg.get("tts_muted", False)),
-                    spoken_prefix_out=already_spoken_prefix,
+                    self.i18n,
+                    user_name=user,
+                    enabled=bool(self.cfg.get("fast_replies_enabled", True)),
                 )
-            except Exception as exc:
-                err_reply = self.i18n.t("replies.generic_error", error=str(exc))
-                self.set_avatar_state("error", mood="sad", subtitle=err_reply, animation="annoyed")
-                self.store.append_message("assistant", err_reply, mood="sad", source="error")
-                return {"ok": False, "reply": err_reply, "mood": "sad", "state": "error", "error": str(exc)}
+            if fast_hit is not None:
+                outcome = fast_hit
+            else:
+                self.set_avatar_state("thinking", mood="thinking", subtitle=self.i18n.t("ui.thinking"), animation="thinking")
+                try:
+                    outcome = self._execute_parsed(
+                        parsed,
+                        text,
+                        force_vision=force_vision,
+                        enable_streaming=async_tts,
+                        speak_early=(speak_reply and async_tts and not self.cfg.get("tts_muted", False)),
+                        spoken_prefix_out=already_spoken_prefix,
+                    )
+                except Exception as exc:
+                    err_reply = self.i18n.t("replies.generic_error", error=str(exc))
+                    self.set_avatar_state("error", mood="sad", subtitle=err_reply, animation="annoyed")
+                    self.store.append_message("assistant", err_reply, mood="sad", source="error")
+                    return {"ok": False, "reply": err_reply, "mood": "sad", "state": "error", "error": str(exc)}
 
         reply_text = outcome["reply"]
         mood = outcome.get("mood", "neutral")
@@ -361,8 +387,14 @@ class CapriCompanion:
                 prefix = already_spoken_prefix[0] if already_spoken_prefix else ""
                 remaining = reply_text[len(prefix):].strip() if prefix and reply_text.startswith(prefix) else ("" if prefix else reply_text)
                 if remaining:
-                    self.enqueue_speech_async(remaining, mood=mood, animation=anim)
-                audio_meta = {"ok": True, "backend": str(self.cfg.get("tts", "chatterbox")), "async": True}
+                    self.enqueue_speech_async(remaining, mood=mood, animation=anim, show_subtitle=not bool(prefix))
+                is_cached = voice_cache.lookup_cached_wav(remaining or reply_text, self.cfg) is not None
+                audio_meta = {
+                    "ok": True,
+                    "backend": str(self.cfg.get("tts", "chatterbox")),
+                    "async": True,
+                    "cached": is_cached,
+                }
             else:
                 try:
                     audio_meta = tts.speak(reply_text, self.cfg)
@@ -377,6 +409,7 @@ class CapriCompanion:
             "mood": mood,
             "animation": anim,
             "state": state,
+            "fast_reply": str(outcome.get("source", "")).startswith("fast:"),
             "vision_used": bool(outcome.get("vision_used", False)),
             "audio": {
                 "ok": bool(audio_meta and audio_meta.get("ok")),
@@ -384,6 +417,7 @@ class CapriCompanion:
                 "duration": audio_meta.get("duration") if audio_meta else None,
                 "fallback_used": audio_meta.get("fallback_used") if audio_meta else False,
                 "async": bool(audio_meta.get("async", False)) if audio_meta else False,
+                "cached": bool(audio_meta.get("cached", False)) if audio_meta else False,
             } if audio_meta else None,
             "data": outcome.get("data"),
         }
@@ -602,12 +636,25 @@ class CapriCompanion:
                 return {"reply": t("replies.t3_error", error=res.get("error")), "mood": "sad", "state": "error", "data": res}
             return {"reply": t("replies.t3_workflows", count=res.get("count", 0)), "mood": "relaxed", "state": "completed", "data": res}
 
-        # Default: Conversational Capri (Haiku -> Gemini 4 Hydrogen fallback, live streaming + on-demand vision!)
+        # Default: Conversational Capri (Gemini 4 Hydrogen <-> Claude Haiku fallback, live streaming + instant thinking cue + on-demand vision!)
         use_vision = vision.needs_screen_vision(original_text, self.cfg, force=force_vision)
         prompt_text = vision.strip_see_command(original_text) if original_text.lstrip().lower().startswith("/see") else original_text
+        thinking_cue = t("ui.peeking_screen") if use_vision else t("thinking_lines")
+        if not thinking_cue or thinking_cue == "thinking_lines":
+            thinking_cue = t("ui.thinking")
+        self.set_avatar_state("thinking", mood="thinking", subtitle=thinking_cue, animation="thinking")
+
+        if (
+            speak_early
+            and self.cfg.get("thinking_voice_enabled", True)
+            and self.cfg.get("use_voice_cache", True)
+            and not self.cfg.get("tts_muted", False)
+            and voice_cache.lookup_cached_wav(thinking_cue, self.cfg) is not None
+        ):
+            self.enqueue_speech_async(thinking_cue, mood="thinking", animation="thinking", show_subtitle=False)
+
         screenshot_path: Path | None = None
         if use_vision:
-            self.set_avatar_state("thinking", mood="thinking", subtitle=t("ui.peeking_screen"), animation="thinking")
             screenshot_path = vision.capture_screen_temp(self.cfg)
 
         memories = select_relevant_memories(self.store.list_memories(), prompt_text, max_items=5)
@@ -625,7 +672,7 @@ class CapriCompanion:
                 if m:
                     first_sentence = m.group(1).strip()
                     spoken_prefix_out.append(first_sentence)
-                    self.enqueue_speech_async(first_sentence, mood="happy")
+                    self.enqueue_speech_async(first_sentence, mood="happy", show_subtitle=False)
 
         try:
             res = llm.generate_reply(

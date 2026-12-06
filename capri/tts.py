@@ -255,8 +255,19 @@ def check(cfg: dict[str, Any]) -> dict[str, Any]:
                 "ready": False,
                 "detail": f"Chatterbox unavailable (pkg={has_pkg}, ref={ref_ok}); will fall back to {cfg.get('tts_fallback', 'kokoro')}.",
             }
+        cached_note = ""
+        try:
+            from capri import voice_cache
+
+            cdir = voice_cache.voice_cache_dir(cfg)
+            if cdir.exists():
+                n_cached = sum(1 for p in cdir.glob("*.wav") if p.stat().st_size > 1000)
+                if n_cached > 0:
+                    cached_note = f" ({n_cached} instant cached)"
+        except Exception:
+            pass
         detail = (
-            f"Chatterbox Turbo{lora_note} ready on {device}"
+            f"Chatterbox Turbo{lora_note} ready on {device}{cached_note}"
             if weights_ok
             else f"Chatterbox Turbo{lora_note} configured on {device} (auto-downloads base weights on first reply)"
         )
@@ -300,13 +311,39 @@ def check(cfg: dict[str, Any]) -> dict[str, Any]:
     return {"ok": False, "backend": backend, "ready": False, "detail": f"Unknown TTS backend: {backend}"}
 
 
-def speak(text: str, cfg: dict[str, Any], output_path: Path | None = None) -> dict[str, Any]:
-    """Synthesize `text` to a clean WAV file with automatic fallback."""
+def speak(
+    text: str,
+    cfg: dict[str, Any],
+    output_path: Path | None = None,
+    *,
+    use_cache: bool = True,
+) -> dict[str, Any]:
+    """Synthesize `text` to a clean WAV file with instant disk cache lookup and automatic fallback."""
     cleaned = _sanitize_for_speech(text) or "Heya."
     target = output_path or VOICE_FILE
     target.parent.mkdir(parents=True, exist_ok=True)
 
     primary = str(cfg.get("tts", "kokoro")).lower()
+    if use_cache and cfg.get("use_voice_cache", True):
+        try:
+            from capri import voice_cache
+
+            cached_path = voice_cache.lookup_cached_wav(cleaned, cfg)
+            if cached_path is not None:
+                if cached_path.resolve() != target.resolve():
+                    shutil.copy2(cached_path, target)
+                duration = float(sf.info(target).duration)
+                return {
+                    "ok": True,
+                    "backend": primary,
+                    "path": target,
+                    "duration": round(duration, 2),
+                    "fallback_used": False,
+                    "cached": True,
+                }
+        except Exception as exc:
+            print(f"[tts] voice cache read skipped ({exc})", flush=True)
+
     fallback = str(cfg.get("tts_fallback", "system")).lower()
     attempts = [primary] + ([fallback] if fallback and fallback != primary else [])
     if "system" not in attempts:
@@ -322,6 +359,7 @@ def speak(text: str, cfg: dict[str, Any], output_path: Path | None = None) -> di
                 "path": target,
                 "duration": round(duration, 2),
                 "fallback_used": backend != primary,
+                "cached": False,
             }
         except Exception as exc:
             last_error = exc

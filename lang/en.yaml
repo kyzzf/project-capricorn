@@ -97,6 +97,9 @@ ui:
     language_label: "Language pack"
     style_label: "Communication style"
     brain_label: "Primary brain"
+    fallback_brain_label: "Fallback brain"
+    fast_replies_label: "Instant fast replies (0 ms basic greetings & small talk)"
+    thinking_voice_label: "Instant thinking voicelines before replies"
     roaming_label: "Desktop roaming (auto lightning teleports)"
     roaming_interval_label: "Roaming interval (seconds, 30–1800)"
     speech_fade_label: "Speech bubble fade (seconds)"
@@ -186,3 +189,41 @@ reactions:
     - "Quit poking me, I'm digital, not squishy."
     - "Bored already, {user_name}?"
     - "Ooh, got something fun for T3 Code?"
+
+thinking_lines:
+  - "Hmm, let's see~"
+  - "One sec, checking~"
+  - "Ooh, hold on~"
+  - "Hmm, gimme a sec~"
+  - "Let me think~"
+
+fast_replies:
+  greeting:
+    - "Heya {user_name}~ Miss me already?"
+    - "Yo {user_name}! Taskbar's all warmed up for ya."
+    - "Hey hey~ What's the play, {user_name}?"
+  wassup:
+    - "Just vibing on your taskbar, plotting minor chaos~ What's up with you, {user_name}?"
+    - "Chilling in RAM, staying cute. What's the move, {user_name}?"
+    - "Not much~ Watching your cursor zoom around. What's up?"
+  how_are_you:
+    - "Running crisp and slightly unhinged, as usual~ How're you doing, {user_name}?"
+    - "Feeling electric! Ready to break something or build something?"
+  thanks:
+    - "Anytime, {user_name}~"
+    - "Hehe, gotchu~"
+    - "No sweat, {user_name}~ That's what your favorite construct is for."
+  bye:
+    - "Later, {user_name}~ I'll guard the taskbar."
+    - "See ya~ Don't leave me idle too long or I'll nap."
+  good_morning:
+    - "Morning, {user_name}~ Coffee first, chaos second."
+    - "Rise and shine~ Taskbar's ready when you are."
+  good_night:
+    - "Night, {user_name}~ Going into low-power nap mode."
+    - "Sweet dreams~ Don't let the netrunners bite."
+  laugh:
+    - "Hehe, told ya I'm good company~"
+    - "Ooh, glad someone's having fun~"
+  who_are_you:
+    - "I'm Capri—your favorite taskbar construct, pieced together from way too many netrunner engrams."

@@ -19,11 +19,13 @@ from capri.config import get_env_key
 from capri.i18n import LanguagePack
 
 _claude_cooldown_until: float = 0.0
+_agy_cooldown_until: float = 0.0
 
 
 def reset_provider_cooldown() -> None:
-    global _claude_cooldown_until
+    global _claude_cooldown_until, _agy_cooldown_until
     _claude_cooldown_until = 0.0
+    _agy_cooldown_until = 0.0
 
 
 def _strip_streaming_tags(raw: str) -> str:
@@ -152,8 +154,8 @@ def list_ollama_models(base_url: str, timeout: float = 3.0) -> list[str]:
 
 
 def check(cfg: dict[str, Any]) -> dict[str, Any]:
-    provider = str(cfg.get("llm_provider", "claude_cli")).lower()
-    model = str(cfg.get("model", "haiku"))
+    provider = str(cfg.get("llm_provider", "agy_cli")).lower()
+    model = str(cfg.get("model", "gemini-4-hydrogen-low"))
 
     if provider == "claude_cli":
         binary = find_claude_binary(cfg)
@@ -182,9 +184,27 @@ def check(cfg: dict[str, Any]) -> dict[str, Any]:
     if provider == "agy_cli":
         agy_bin = find_agy_binary(cfg)
         agy_model = model if model and model != "haiku" else str(cfg.get("agy_cli", {}).get("model", "gemini-4-hydrogen-low"))
+        fb_prov = str(cfg.get("llm_fallback_provider", "")).lower()
+        fb_model = str(cfg.get("llm_fallback_model", "haiku"))
+        claude_bin = find_claude_binary(cfg) if fb_prov == "claude_cli" else None
         if not agy_bin:
+            if claude_bin:
+                return {
+                    "ok": True,
+                    "provider": "claude_cli",
+                    "model": fb_model,
+                    "binary": claude_bin,
+                    "detail": f"Antigravity CLI missing; fallback ready via Claude CLI ({fb_model} at {claude_bin})",
+                }
             return {"ok": False, "provider": "agy_cli", "model": agy_model, "detail": "Antigravity CLI (`agy`) not found."}
-        return {"ok": True, "provider": "agy_cli", "model": agy_model, "binary": agy_bin, "detail": f"Antigravity CLI ready ({agy_model} at {agy_bin})"}
+        fb_note = f"; fallback: claude/{fb_model}" if claude_bin else ""
+        return {
+            "ok": True,
+            "provider": "agy_cli",
+            "model": agy_model,
+            "binary": agy_bin,
+            "detail": f"Antigravity CLI ready ({agy_model} at {agy_bin}{fb_note})",
+        }
 
     if provider == "deterministic":
         return {"ok": True, "provider": "deterministic", "model": "soulkiller-local", "detail": "Offline deterministic brain."}
@@ -223,9 +243,9 @@ def generate_reply(
     image_path: Path | None = None,
     on_partial: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    global _claude_cooldown_until
-    provider = str(cfg.get("llm_provider", "claude_cli")).lower()
-    model = str(cfg.get("model", "haiku"))
+    global _claude_cooldown_until, _agy_cooldown_until
+    provider = str(cfg.get("llm_provider", "agy_cli")).lower()
+    model = str(cfg.get("model", "gemini-4-hydrogen-low"))
     user_name = str(cfg.get("user_name", "Maxi"))
 
     raw_prompt = str(cfg.get("system_prompt", "")).strip()
@@ -320,14 +340,48 @@ def generate_reply(
 
     if provider == "agy_cli":
         agy_model = model if model and model != "haiku" else str(cfg.get("agy_cli", {}).get("model", "gemini-4-hydrogen-low"))
+        fb_prov = str(cfg.get("llm_fallback_provider", "")).lower()
+        fb_model = str(cfg.get("llm_fallback_model", "haiku"))
+        if on_partial is not None and fb_prov == "claude_cli" and time.monotonic() < _agy_cooldown_until:
+            try:
+                raw = _call_claude_cli(
+                    system_prompt, recent_history, user_text, fb_model, cfg,
+                    image_path=image_path, on_partial=on_partial,
+                )
+                res = _unpack(raw, "claude_cli", fb_model)
+                res["fallback_from"] = "agy_cli"
+                return res
+            except Exception as claude_exc:
+                return _deterministic_fallback(
+                    user_text, cfg, i18n, reason=f"Claude fallback unavailable ({claude_exc})",
+                )
         try:
             raw = _call_agy_cli(
                 system_prompt, recent_history, user_text, agy_model, cfg,
                 image_path=image_path, on_partial=on_partial,
             )
+            _agy_cooldown_until = 0.0
             return _unpack(raw, "agy_cli", agy_model)
-        except Exception as exc:
-            return _deterministic_fallback(user_text, cfg, i18n, reason=f"Antigravity CLI unavailable ({exc})")
+        except Exception as agy_exc:
+            if on_partial is not None and fb_prov == "claude_cli":
+                _agy_cooldown_until = time.monotonic() + float(cfg.get("agy_cli", {}).get("cooldown_seconds", 300))
+            if fb_prov == "claude_cli":
+                try:
+                    raw = _call_claude_cli(
+                        system_prompt, recent_history, user_text, fb_model, cfg,
+                        image_path=image_path, on_partial=on_partial,
+                    )
+                    res = _unpack(raw, "claude_cli", fb_model)
+                    res["fallback_from"] = "agy_cli"
+                    return res
+                except Exception as claude_exc:
+                    return _deterministic_fallback(
+                        user_text,
+                        cfg,
+                        i18n,
+                        reason=f"Antigravity CLI unavailable ({agy_exc}); Claude fallback unavailable ({claude_exc})",
+                    )
+            return _deterministic_fallback(user_text, cfg, i18n, reason=f"Antigravity CLI unavailable ({agy_exc})")
 
     if provider == "ollama":
         try:

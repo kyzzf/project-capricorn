@@ -450,15 +450,22 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
       const locs = state.i18n?.available || [{ locale: 'en', label: 'English' }];
       const styles = ['neutral', 'romantic', 'business', 'wild'];
       const brains = [
-        { val: 'claude_cli:haiku', label: 'Claude Haiku CLI (+ Gemini 4 Hydrogen fallback)' },
-        { val: 'agy_cli:gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low · fast)' },
-        { val: 'agy_cli:gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen (Medium)' },
+        { val: 'agy_cli:gemini-4-hydrogen-low', label: 'Antigravity · Gemini 4 Hydrogen (Low · fast)' },
+        { val: 'agy_cli:gemini-4-hydrogen-medium', label: 'Antigravity · Gemini 4 Hydrogen (Medium)' },
+        { val: 'claude_cli:haiku', label: 'Claude Haiku CLI' },
         { val: 'ollama:qwen2.5:3b', label: 'Ollama (local)' },
         { val: 'openai_compat:local', label: 'OpenAI-Compatible Server' },
         { val: 'deterministic:soulkiller-local', label: 'Offline Deterministic' },
       ];
-      const curBrain = `${cs.llm_provider || 'claude_cli'}:${cs.model || 'haiku'}`;
+      const fallbackBrains = [
+        { val: 'claude_cli:haiku', label: 'Claude Haiku CLI' },
+        { val: 'agy_cli:gemini-4-hydrogen-low', label: 'Antigravity · Gemini 4 Hydrogen (Low)' },
+        { val: 'none:', label: 'None (offline fallback only)' },
+      ];
+      const curBrain = `${cs.llm_provider || 'agy_cli'}:${cs.model || 'gemini-4-hydrogen-low'}`;
       const hasCurBrain = brains.some((b) => b.val === curBrain);
+      const curFb = cs.llm_fallback_provider ? `${cs.llm_fallback_provider}:${cs.llm_fallback_model || ''}` : 'none:';
+      const hasCurFb = fallbackBrains.some((b) => b.val === curFb);
       const poses = ['idle_sit', 'idle_stand', 'walk_in', 'happy_hop', 'wave', 'headpat', 'mischievous_grin', 'glitch_eyes', 't3_hack', 'thinking', 'annoyed', 'sleepy'];
 
       bodyEl.innerHTML = `
@@ -487,6 +494,17 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
             ${hasCurBrain ? '' : `<option value="${esc(curBrain)}" selected>${esc(curBrain)}</option>`}
             ${brains.map((b) => `<option value="${esc(b.val)}" ${b.val === curBrain ? 'selected' : ''}>${esc(b.label)}</option>`).join('')}
           </select>
+          <div class="meta" style="margin-top:8px">${esc(tr('ui.settings_tab.fallback_brain_label'))}</div>
+          <select class="field" id="s-fb-brain">
+            ${hasCurFb ? '' : `<option value="${esc(curFb)}" selected>${esc(curFb)}</option>`}
+            ${fallbackBrains.map((b) => `<option value="${esc(b.val)}" ${b.val === curFb ? 'selected' : ''}>${esc(b.label)}</option>`).join('')}
+          </select>
+          <div class="row" style="margin-top:8px">
+            <label class="meta"><input type="checkbox" id="s-fast-replies" ${cs.fast_replies_enabled !== false ? 'checked' : ''} /> ${esc(tr('ui.settings_tab.fast_replies_label'))}</label>
+          </div>
+          <div class="row" style="margin-top:6px">
+            <label class="meta"><input type="checkbox" id="s-thinking-voice" ${cs.thinking_voice_enabled !== false ? 'checked' : ''} /> ${esc(tr('ui.settings_tab.thinking_voice_label'))}</label>
+          </div>
           <div class="row" style="margin-top:8px">
             <label class="meta"><input type="checkbox" id="s-roam" ${cs.roaming_enabled ? 'checked' : ''} /> ${esc(tr('ui.settings_tab.roaming_label'))}</label>
           </div>
@@ -516,13 +534,25 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
       bodyEl.querySelector('#s-save').onclick = async () => {
         const [prov, ...modelParts] = bodyEl.querySelector('#s-brain').value.split(':');
         const model = modelParts.join(':');
+        const [fbProvRaw, ...fbModelParts] = bodyEl.querySelector('#s-fb-brain').value.split(':');
+        const fbProv = fbProvRaw === 'none' ? '' : fbProvRaw;
+        const fbModel = fbProv ? fbModelParts.join(':') : '';
         await fetch('/api/config', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             app: {
               language: bodyEl.querySelector('#s-lang').value,
-              brain: { provider: prov, model },
-              tts: { muted: bodyEl.querySelector('#s-muted').checked },
+              brain: {
+                provider: prov,
+                model,
+                fallback_provider: fbProv,
+                fallback_model: fbModel,
+                fast_replies_enabled: bodyEl.querySelector('#s-fast-replies').checked,
+              },
+              tts: {
+                muted: bodyEl.querySelector('#s-muted').checked,
+                thinking_voice_enabled: bodyEl.querySelector('#s-thinking-voice').checked,
+              },
               vision: { enabled: bodyEl.querySelector('#s-vision').checked },
               viewer: { speech_fade_seconds: parseFloat(bodyEl.querySelector('#s-fade').value) || 5.5 },
             },

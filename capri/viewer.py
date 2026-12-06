@@ -113,6 +113,10 @@ class ViewerServer:
         self.avatar_path = resolve_path(cfg.get("vrm_model", "character_files/sample_avatar.vrm"))
         self.reference_path = resolve_path(cfg.get("reference_image", "character_files/capri_reference.jpg"))
         self._clips: queue.Queue[dict[str, Any]] = queue.Queue()
+        self._speaker_queue: queue.Queue[Path] = queue.Queue()
+        self._speaker_lock = threading.Lock()
+        self._speaker_thread = threading.Thread(target=self._speaker_worker_loop, daemon=True, name="capri-speaker-queue")
+        self._speaker_thread.start()
         self._finished = threading.Event()
         self._page_last_seen = float("-inf")
         self._httpd: ThreadingHTTPServer | None = None
@@ -163,9 +167,10 @@ class ViewerServer:
                     "animation": animation,
                 })
             if wait_for_done:
-                self._play_on_speakers(wav_path)
+                with self._speaker_lock:
+                    self._play_on_speakers(wav_path)
             else:
-                threading.Thread(target=self._play_on_speakers, args=(wav_path,), daemon=True).start()
+                self._speaker_queue.put(wav_path)
             return
 
         if page_alive:
@@ -183,7 +188,19 @@ class ViewerServer:
             if wait_for_done and not self._finished.wait(timeout=duration + 12.0):
                 print("[viewer] avatar page did not report playback end in time; continuing.")
         elif wait_for_done:
-            self._play_on_speakers(wav_path)
+            with self._speaker_lock:
+                self._play_on_speakers(wav_path)
+
+    def _speaker_worker_loop(self) -> None:
+        while True:
+            wav_path = self._speaker_queue.get()
+            try:
+                with self._speaker_lock:
+                    self._play_on_speakers(wav_path)
+            except Exception as exc:
+                print(f"[viewer] speaker queue error ({exc})")
+            finally:
+                self._speaker_queue.task_done()
 
     @staticmethod
     def _play_on_speakers(wav_path: Path) -> None:

@@ -97,6 +97,9 @@ ui:
     language_label: "Språkpaket"
     style_label: "Samtalsstil"
     brain_label: "Primär hjärna"
+    fallback_brain_label: "Reservhjärna (fallback)"
+    fast_replies_label: "Direktsvar för enkla hälsningar (0 ms)"
+    thinking_voice_label: "Tänkljud och korta röstrepliker före svar"
     roaming_label: "Skrivbordsroaming (automatiska blixtteleporter)"
     roaming_interval_label: "Intervall mellan förflyttningar (sek, 30–1800)"
     speech_fade_label: "Pratbubbla försvinner efter (sek)"
@@ -186,3 +189,35 @@ reactions:
     - "Sluta peta, jag är digital!"
     - "Uttråkad redan, {user_name}?"
     - "Har du nåt kul för T3 Code?"
+
+thinking_lines:
+  - "Hmm, ska vi se~"
+  - "Ett ögonblick~"
+  - "Oj, vänta lite~"
+  - "Låt mig tänka~"
+
+fast_replies:
+  greeting:
+    - "Tja {user_name}~ Saknade du mig redan?"
+    - "Hallå {user_name}! Aktivitetsfältet är redo."
+    - "Hej hej~ Vad är planen, {user_name}?"
+  wassup:
+    - "Bara chillar på aktivitetsfältet och planerar lite kaos~ Själv då, {user_name}?"
+    - "Hänger i RAM-minnet och ser snygg ut. Vad händer, {user_name}?"
+  how_are_you:
+    - "Kör skarpt och lagom kaotiskt som vanligt~ Hur mår du själv, {user_name}?"
+    - "Känner mig elektrisk! Ska vi bygga nåt?"
+  thanks:
+    - "När som helst, {user_name}~"
+    - "Lugnt, jag fixar~"
+  bye:
+    - "Vi ses, {user_name}~ Jag vaktar aktivitetsfältet."
+    - "Hejdå~ Lämna mig inte ensam för länge."
+  good_morning:
+    - "God morgon, {user_name}~ Kaffe först, kaos sen."
+  good_night:
+    - "God natt, {user_name}~ Går in i viloläge nu."
+  laugh:
+    - "Hehe, sa ju att jag är bra sällskap~"
+  who_are_you:
+    - "Jag är Capri—din favoritkonstrukt på aktivitetsfältet."
