@@ -142,6 +142,27 @@ def test_kit_dev_http_endpoints_and_interactions(tmp_path: Path):
         assert thrown["animation"] == "thrown"
         assert thrown["mood"] == "surprised"
         assert thrown["reply"]
+
+        pat = requests.post(f"{base}/api/interact", json={"part": "headpat", "speak": False}, timeout=5).json()
+        assert pat["ok"] is True
+        assert pat["animation"] == "headpat"
+        assert pat["reply"]
+
+        tp = requests.post(f"{base}/api/interact", json={"part": "teleport", "speak": False}, timeout=5).json()
+        assert tp["ok"] is True
+        assert tp["reply"]
+
+        # Verify state exposes communication_style, roaming, mute, and process RAM telemetry
+        st = requests.get(f"{base}/api/state", timeout=5).json()
+        assert st["config_summary"]["communication_style"] in ("neutral", "romantic", "business", "wild")
+        assert "roaming_enabled" in st["config_summary"]
+        assert "tts_muted" in st["config_summary"]
+        assert st["resources"]["rss_mb"] >= 0.0
+
+        # Muted voice skips TTS cleanly while keeping subtitle/state intact
+        comp.cfg["tts_muted"] = True
+        muted_res = comp.speak_line("Quiet check", mood="relaxed")
+        assert muted_res["ok"] is True and muted_res.get("muted") is True
     finally:
         viewer.stop()
         comp.store.close()

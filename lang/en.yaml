@@ -94,11 +94,27 @@ ui:
   settings_tab:
     title: "Live Config & Language"
     language_label: "Language pack"
+    style_label: "Communication style"
+    brain_label: "Primary brain"
+    roaming_label: "Desktop roaming (auto lightning teleports)"
+    roaming_interval_label: "Roaming interval (seconds, 30–1800)"
     speech_fade_label: "Speech bubble fade (seconds)"
     voice_speed_label: "Capri voice speed"
+    voice_muted_label: "Mute voice replies"
     avatar_mode_label: "Avatar mode"
+    gallery_title: "Avatar Pose Gallery & Controls"
+    teleport_btn: "⚡ Lightning Teleport"
+    reset_pose_btn: "Reset Position & Zoom"
     save_btn: "Save Config"
     quit_btn: "Quit Capri"
+  mikoshi_search_placeholder: "Search memories by key, tier, or content..."
+  quick_dock:
+    chat_placeholder: "Talk to Capri... (Enter sends, Esc closes)"
+    mic_tip: "Voice talk"
+    chat_tip: "Quick chat"
+    mute_tip: "Mute / unmute voice"
+    teleport_tip: "Lightning teleport"
+    console_tip: "Open console"
 
 replies:
   greeting_walk_in: "Heya {user_name}~ Made myself comfortable on your taskbar."
@@ -143,6 +159,14 @@ reactions:
     - "Hey, watch the hair~"
     - "Need the menu? Here ya go."
     - "Boop. Console's up."
+  headpat:
+    - "Mmm~ okay, I'll allow that, {user_name}."
+    - "Careful, you're gonna static-shock my hair~"
+    - "Hehe—headpats logged to Mikoshi."
+  teleport:
+    - "Blink and you missed me~"
+    - "Zap! Better view from over here."
+    - "New perch, same chaos~"
   grabbed:
     - "Whoa—hey! Easy on the arms!"
     - "Weee! Where are we going, {user_name}?"

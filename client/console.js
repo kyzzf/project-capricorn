@@ -7,6 +7,7 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
   let cachedT3Detail = null;
   let editingKit = null; // { kind, id, script }
   let micRecording = false;
+  let mikoshiQuery = '';
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -53,6 +54,7 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
 
     if (activeTab === 'chat') {
       const cs = state.config_summary || {};
+      const rssMb = state.resources?.rss_mb;
       const t3Label = state.t3_available ? tr('ui.t3_connected') : tr('ui.t3_offline');
       const msgs = (state.messages || []).slice(-18).map((m) =>
         `<div class="msg ${esc(m.role)}"><div class="meta">${esc(m.role)} · ${esc(m.mood || 'neutral')}</div><div>${esc(m.content)}</div></div>`
@@ -61,9 +63,10 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
       bodyEl.innerHTML = `
         <div class="card">
           <h4>${esc(tr('ui.chat_tab.quick_title'))}</h4>
-          <div class="meta">${esc(tr('ui.chat_tab.runtime_fmt', { provider: cs.llm_provider, model: cs.model, tts: cs.tts, kit_count: (state.kits || []).length, t3_state: t3Label }))}</div>
+          <div class="meta">${esc(tr('ui.chat_tab.runtime_fmt', { provider: cs.llm_provider, model: cs.model, tts: cs.tts_muted ? `${cs.tts} (muted)` : cs.tts, kit_count: (state.kits || []).length, t3_state: t3Label }))}${cs.communication_style ? ` · Style: ${esc(cs.communication_style)}` : ''}${rssMb ? ` · RAM: ${esc(rssMb)} MB` : ''}</div>
           <div class="row">
             <button class="btn-sm ${micRecording ? 'danger' : ''}" id="c-mic">${esc(micRecording ? tr('ui.chat_tab.stop_btn') : tr('ui.chat_tab.voice_btn'))}</button>
+            <button class="btn-sm" id="c-tp">⚡ Teleport</button>
             <button class="btn-sm" id="c-walk">${esc(tr('ui.chat_tab.walk_in_btn'))}</button>
             <button class="btn-sm" id="c-sit">${esc(tr('ui.chat_tab.sit_btn'))}</button>
             <button class="btn-sm" id="c-glitch">${esc(tr('ui.chat_tab.glitch_btn'))}</button>
@@ -99,6 +102,7 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
         }
         render();
       };
+      bodyEl.querySelector('#c-tp').onclick = () => onTriggerAnim('teleport');
       bodyEl.querySelector('#c-walk').onclick = () => onTriggerAnim('walk_in');
       bodyEl.querySelector('#c-sit').onclick = () => onTriggerAnim('toggle_sit');
       bodyEl.querySelector('#c-glitch').onclick = () => onTriggerAnim('glitch_eyes');
@@ -361,6 +365,10 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
     }
 
     if (activeTab === 'mikoshi') {
+      const q = mikoshiQuery.trim().toLowerCase();
+      const filteredMems = (state.memories || []).filter((m) =>
+        !q || `${m.tier} ${m.key} ${m.content}`.toLowerCase().includes(q)
+      );
       bodyEl.innerHTML = `
         <div class="card">
           <h4>${esc(tr('ui.mikoshi_tab.add_title'))}</h4>
@@ -368,7 +376,10 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
           <textarea class="field" id="m-val" placeholder="${esc(tr('ui.mikoshi_tab.val_placeholder'))}"></textarea>
           <div class="row"><button class="btn-sm" id="m-save">${esc(tr('ui.mikoshi_tab.save_btn'))}</button></div>
         </div>
-        ${(state.memories || []).map((m) => `
+        <div class="card">
+          <input class="field" id="m-search" style="margin-top:0" value="${esc(mikoshiQuery)}" placeholder="${esc(tr('ui.mikoshi_search_placeholder'))}" />
+        </div>
+        ${filteredMems.map((m) => `
           <div class="card">
             <div class="row" style="justify-content:space-between;margin-top:0">
               <span><span class="status-tag">${esc(m.tier)}</span> <strong>${esc(m.key)}</strong></span>
@@ -377,6 +388,13 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
             <div style="margin-top:4px">${esc(m.content)}</div>
           </div>`).join('')}
       `;
+      const mSearch = bodyEl.querySelector('#m-search');
+      mSearch.oninput = () => {
+        mikoshiQuery = mSearch.value;
+        render();
+        const el = bodyEl.querySelector('#m-search');
+        if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+      };
       bodyEl.querySelector('#m-save').onclick = async () => {
         const key = bodyEl.querySelector('#m-key').value.trim();
         const content = bodyEl.querySelector('#m-val').value.trim();
@@ -430,13 +448,53 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
     if (activeTab === 'settings') {
       const cs = state.config_summary || {};
       const locs = state.i18n?.available || [{ locale: 'en', label: 'English' }];
+      const styles = ['neutral', 'romantic', 'business', 'wild'];
+      const brains = [
+        { val: 'claude_cli:haiku', label: 'Claude Haiku CLI (+ Gemini 4 Hydrogen fallback)' },
+        { val: 'agy_cli:gemini-4-hydrogen-low', label: 'Gemini 4 Hydrogen (Low · fast)' },
+        { val: 'agy_cli:gemini-4-hydrogen-medium', label: 'Gemini 4 Hydrogen (Medium)' },
+        { val: 'ollama:qwen2.5:3b', label: 'Ollama (local)' },
+        { val: 'openai_compat:local', label: 'OpenAI-Compatible Server' },
+        { val: 'deterministic:soulkiller-local', label: 'Offline Deterministic' },
+      ];
+      const curBrain = `${cs.llm_provider || 'claude_cli'}:${cs.model || 'haiku'}`;
+      const hasCurBrain = brains.some((b) => b.val === curBrain);
+      const poses = ['idle_sit', 'idle_stand', 'walk_in', 'happy_hop', 'wave', 'headpat', 'mischievous_grin', 'glitch_eyes', 't3_hack', 'thinking', 'annoyed', 'sleepy'];
+
       bodyEl.innerHTML = `
+        <div class="card">
+          <h4>${esc(tr('ui.settings_tab.gallery_title'))}</h4>
+          <div class="row">
+            ${poses.map((p) => `<button class="btn-sm" data-pose="${esc(p)}">${esc(p)}</button>`).join('')}
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="btn-sm" id="s-tp">${esc(tr('ui.settings_tab.teleport_btn'))}</button>
+            <button class="btn-sm" id="s-reset">${esc(tr('ui.settings_tab.reset_pose_btn'))}</button>
+          </div>
+        </div>
         <div class="card">
           <h4>${esc(tr('ui.settings_tab.title'))}</h4>
           <div class="meta">${esc(tr('ui.settings_tab.language_label'))}</div>
           <select class="field" id="s-lang">
             ${locs.map((l) => `<option value="${esc(l.locale)}" ${l.locale === cs.language ? 'selected' : ''}>${esc(l.label)} (${esc(l.locale)})</option>`).join('')}
           </select>
+          <div class="meta" style="margin-top:8px">${esc(tr('ui.settings_tab.style_label'))}</div>
+          <select class="field" id="s-style">
+            ${styles.map((st) => `<option value="${st}" ${st === (cs.communication_style || 'wild') ? 'selected' : ''}>${st[0].toUpperCase() + st.slice(1)}</option>`).join('')}
+          </select>
+          <div class="meta" style="margin-top:8px">${esc(tr('ui.settings_tab.brain_label'))}</div>
+          <select class="field" id="s-brain">
+            ${hasCurBrain ? '' : `<option value="${esc(curBrain)}" selected>${esc(curBrain)}</option>`}
+            ${brains.map((b) => `<option value="${esc(b.val)}" ${b.val === curBrain ? 'selected' : ''}>${esc(b.label)}</option>`).join('')}
+          </select>
+          <div class="row" style="margin-top:8px">
+            <label class="meta"><input type="checkbox" id="s-roam" ${cs.roaming_enabled ? 'checked' : ''} /> ${esc(tr('ui.settings_tab.roaming_label'))}</label>
+          </div>
+          <div class="meta" style="margin-top:6px">${esc(tr('ui.settings_tab.roaming_interval_label'))}</div>
+          <input class="field" id="s-roam-int" type="number" step="15" min="30" max="1800" value="${esc(cs.roaming_interval ?? 120)}" />
+          <div class="row" style="margin-top:8px">
+            <label class="meta"><input type="checkbox" id="s-muted" ${cs.tts_muted ? 'checked' : ''} /> ${esc(tr('ui.settings_tab.voice_muted_label'))}</label>
+          </div>
           <div class="meta" style="margin-top:8px">${esc(tr('ui.settings_tab.speech_fade_label'))}</div>
           <input class="field" id="s-fade" type="number" step="0.5" min="1" max="30" value="${esc(cs.speech_fade_seconds ?? 5.5)}" />
           <div class="meta" style="margin-top:8px">${esc(tr('ui.settings_tab.voice_speed_label'))}</div>
@@ -447,16 +505,32 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
           </div>
         </div>
       `;
+      bodyEl.querySelectorAll('[data-pose]').forEach((b) => {
+        b.onclick = () => onTriggerAnim(b.dataset.pose);
+      });
+      bodyEl.querySelector('#s-tp').onclick = () => onTriggerAnim('teleport');
+      bodyEl.querySelector('#s-reset').onclick = () => onTriggerAnim('reset_pose');
       bodyEl.querySelector('#s-save').onclick = async () => {
+        const [prov, ...modelParts] = bodyEl.querySelector('#s-brain').value.split(':');
+        const model = modelParts.join(':');
         await fetch('/api/config', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             app: {
               language: bodyEl.querySelector('#s-lang').value,
+              brain: { provider: prov, model },
+              tts: { muted: bodyEl.querySelector('#s-muted').checked },
               viewer: { speech_fade_seconds: parseFloat(bodyEl.querySelector('#s-fade').value) || 5.5 },
             },
             character: {
+              communication_style: bodyEl.querySelector('#s-style').value,
               voice: { kokoro_speed: parseFloat(bodyEl.querySelector('#s-speed').value) || 1.13 },
+            },
+            animations: {
+              roaming: {
+                enabled: bodyEl.querySelector('#s-roam').checked,
+                interval_seconds: Math.max(30, Math.min(1800, parseInt(bodyEl.querySelector('#s-roam-int').value, 10) || 120)),
+              },
             },
           }),
         });

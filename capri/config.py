@@ -80,6 +80,8 @@ def load_config(config_dir: Path | str | None = None) -> dict[str, Any]:
         "name": character.get("name", "Capri"),
         "user_name": character.get("user_name", "Maxi"),
         "avatar_mode": character.get("avatar_mode", "capri_3d"),
+        "communication_style": str(character.get("communication_style", "wild")),
+        "communication_styles": character.get("communication_styles", {}),
         "vrm_model": character.get("vrm_model", "character_files/sample_avatar.vrm"),
         "reference_image": (character.get("reference_images") or ["character_files/capri_reference.jpg"])[0],
         "system_prompt": character.get("system_prompt", ""),
@@ -97,6 +99,7 @@ def load_config(config_dir: Path | str | None = None) -> dict[str, Any]:
         "whisper": asr_cfg.get("whisper", {}),
         "tts": tts_cfg.get("backend", "kokoro"),
         "tts_fallback": tts_cfg.get("fallback", "system"),
+        "tts_muted": bool(tts_cfg.get("muted", False)),
         "kokoro": {
             **tts_cfg.get("kokoro", {}),
             "voice_blend": voice_cfg.get("kokoro_blend", {"af_bella": 0.45, "af_sky": 0.35, "af_nova": 0.20}),

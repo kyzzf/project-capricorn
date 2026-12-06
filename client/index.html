@@ -115,6 +115,89 @@
       display: inline-block; padding: 2px 6px; border-radius: 5px; font-size: 10px;
       font-family: var(--mono); background: rgba(255, 255, 255, 0.08); color: var(--green);
     }
+
+    /* Compact Floating Quick-Dock Pill (CapriCore-inspired, auto-hides when idle so zero clutter!) */
+    #quick-dock {
+      position: fixed;
+      z-index: 35;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 7px;
+      border-radius: 999px;
+      background: rgba(9, 8, 16, 0.88);
+      border: 1px solid rgba(25, 255, 94, 0.36);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 14px rgba(255, 13, 87, 0.16);
+      transform: translate(-50%, 0) scale(0.94);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+    #quick-dock.visible {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translate(-50%, 0) scale(1);
+    }
+    .qd-btn {
+      width: 26px; height: 26px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text);
+      font-size: 12px;
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+    }
+    .qd-btn:hover {
+      background: rgba(25, 255, 94, 0.18);
+      border-color: var(--green);
+      transform: translateY(-1px);
+    }
+    .qd-btn.active {
+      background: rgba(255, 13, 87, 0.24);
+      border-color: var(--pink);
+      color: #fff;
+    }
+    .qd-core {
+      color: var(--green);
+      font-size: 13px;
+      text-shadow: 0 0 8px rgba(25, 255, 94, 0.75);
+    }
+    .qd-core[data-state="listening"] { color: var(--cyan); text-shadow: 0 0 10px rgba(20, 157, 255, 0.9); }
+    .qd-core[data-state="thinking"] { color: var(--purple); text-shadow: 0 0 10px rgba(128, 32, 255, 0.9); }
+    .qd-core[data-state="speaking"] { color: var(--pink); text-shadow: 0 0 10px rgba(255, 13, 87, 0.9); }
+
+    /* Compact Floating Quick-Chat Bar (pops right beside Capri, Enter sends, Esc closes) */
+    #quick-chat {
+      position: fixed;
+      z-index: 36;
+      width: 268px;
+      display: flex;
+      gap: 5px;
+      padding: 6px 8px;
+      border-radius: 12px;
+      background: rgba(9, 8, 16, 0.94);
+      border: 1px solid rgba(25, 255, 94, 0.44);
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.62), 0 0 16px rgba(25, 255, 94, 0.14);
+      transform: translate(-50%, -100%) translateY(6px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s ease, transform 0.18s ease;
+    }
+    #quick-chat.open {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translate(-50%, -100%) translateY(0);
+    }
+    #quick-chat textarea {
+      flex: 1; min-height: 26px; max-height: 72px; resize: none;
+      border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px;
+      background: rgba(0, 0, 0, 0.48); color: #fff;
+      font-family: var(--font); font-size: 12px; padding: 5px 8px; line-height: 1.3;
+    }
+    #quick-chat textarea:focus { outline: none; border-color: var(--green); }
   </style>
   <script type="importmap">
     {
@@ -128,7 +211,20 @@
 </head>
 <body>
   <canvas id="stage-canvas"></canvas>
-  <div id="speech-bubble"></div>
+  <div id="speech-bubble" title="Click to dismiss"></div>
+
+  <div id="quick-chat">
+    <textarea id="qc-input" rows="1" placeholder="Talk to Capri..."></textarea>
+    <button class="btn-sm" id="qc-send">↵</button>
+  </div>
+
+  <div id="quick-dock">
+    <button class="qd-btn qd-core" id="qd-core" data-state="idle" title="Quick chat">◆</button>
+    <button class="qd-btn" id="qd-mic" title="Voice talk">🎙</button>
+    <button class="qd-btn" id="qd-mute" title="Mute / unmute voice">🔊</button>
+    <button class="qd-btn" id="qd-tp" title="Lightning teleport">⚡</button>
+    <button class="qd-btn" id="qd-menu" title="Open console">☰</button>
+  </div>
 
   <aside id="drawer">
     <div class="drawer-head">
@@ -170,12 +266,24 @@
 
     // Height of full-body Capri on screen (~380px tall on 1440p, crisp full body from stiletto tips to top of pink hair!)
     const WORLD_HEIGHT = 5.95;
-    let capriPixelHeight = showcase ? Math.min(innerHeight * 0.90, 640) : Math.min(390, Math.max(280, innerHeight * 0.30));
+    let userZoom = Math.max(0.65, Math.min(1.65, Number(appearance?.scale ?? 1.0) || 1.0));
+    function baseCapriHeight() {
+      return showcase ? Math.min(innerHeight * 0.90, 640) : Math.min(390, Math.max(280, innerHeight * 0.30));
+    }
+    let capriPixelHeight = baseCapriHeight() * userZoom;
     let pxPerUnit = capriPixelHeight / WORLD_HEIGHT;
 
     const rig = createCapriRig(appearance, animCfg);
     rig.root.scale.setScalar(pxPerUnit);
     scene.add(rig.root);
+
+    function applyZoom(newZoom) {
+      userZoom = Math.max(0.65, Math.min(1.65, newZoom));
+      capriPixelHeight = baseCapriHeight() * userZoom;
+      pxPerUnit = capriPixelHeight / WORLD_HEIGHT;
+      rig.root.scale.setScalar(pxPerUnit);
+      pushHitRects(true);
+    }
 
     // ── Avatar Screen Position, Walk-In Entrance & Throw/Bounce Physics ─
     const FLOOR_Y = 8; // 8px above bottom taskbar edge (Y=0 is bottom in Ortho!)
@@ -221,7 +329,7 @@
       camera.updateProjectionMatrix();
       renderer.setSize(innerWidth, innerHeight);
       if (!showcase) {
-        capriPixelHeight = Math.min(390, Math.max(280, innerHeight * 0.30));
+        capriPixelHeight = baseCapriHeight() * userZoom;
         pxPerUnit = capriPixelHeight / WORLD_HEIGHT;
         rig.root.scale.setScalar(pxPerUnit);
         targetX = innerWidth * targetRatio;
@@ -232,14 +340,21 @@
     // ── Speech Bubble (ONLY visible when Capri speaks, auto-fades after timeout!) ─
     const bubbleEl = document.getElementById('speech-bubble');
     let bubbleHideAt = 0;
+    let lastSpokenLine = '';
 
     function showSpeech(text, extraDurationSec = 0) {
       if (!text) return;
+      lastSpokenLine = text;
       const fadeSec = appState?.config_summary?.speech_fade_seconds ?? appState?.viewer?.speech_fade_seconds ?? 5.5;
       bubbleEl.textContent = text;
       bubbleEl.classList.add('visible');
       bubbleHideAt = performance.now() + (extraDurationSec + fadeSec) * 1000;
     }
+
+    bubbleEl.addEventListener('click', () => {
+      bubbleEl.classList.remove('visible');
+      bubbleHideAt = 0;
+    });
 
     function positionSpeechBubble() {
       const topScreenY = innerHeight - (capriY + capriPixelHeight * 0.96);
@@ -247,6 +362,185 @@
       const clampedY = Math.max(66, topScreenY);
       bubbleEl.style.left = `${clampedX}px`;
       bubbleEl.style.top = `${clampedY}px`;
+    }
+
+    // ── Compact Floating Quick-Dock & Quick-Chat (auto-hidden when idle!) ─
+    const quickDockEl = document.getElementById('quick-dock');
+    const quickChatEl = document.getElementById('quick-chat');
+    const qcInputEl = document.getElementById('qc-input');
+    const qcSendEl = document.getElementById('qc-send');
+    const qdCoreEl = document.getElementById('qd-core');
+    const qdMicEl = document.getElementById('qd-mic');
+    const qdMuteEl = document.getElementById('qd-mute');
+    const qdTpEl = document.getElementById('qd-tp');
+    const qdMenuEl = document.getElementById('qd-menu');
+
+    let quickChatOpen = false;
+    let quickDockVisible = false;
+    let quickDockHideAt = 0;
+    let quickDockHovered = false;
+    let quickMicActive = false;
+    let lastInteractionAt = performance.now();
+
+    function touchInteraction() {
+      lastInteractionAt = performance.now();
+    }
+
+    function revealQuickDock(holdMs = 2400) {
+      if (showcase) return;
+      quickDockVisible = true;
+      quickDockEl.classList.add('visible');
+      quickDockHideAt = performance.now() + holdMs;
+      pushHitRects(true);
+    }
+
+    function setQuickChatOpen(open) {
+      quickChatOpen = open;
+      quickChatEl.classList.toggle('open', open);
+      qdCoreEl.classList.toggle('active', open);
+      if (open) {
+        revealQuickDock(60000);
+        setTimeout(() => qcInputEl.focus(), 20);
+      } else {
+        quickDockHideAt = performance.now() + 1800;
+      }
+      pushHitRects(true);
+    }
+
+    function positionQuickDock() {
+      const dockX = Math.max(92, Math.min(innerWidth - 92, capriX));
+      const dockBottom = Math.max(10, Math.min(innerHeight - 48, capriY + 4));
+      quickDockEl.style.left = `${dockX}px`;
+      quickDockEl.style.bottom = `${dockBottom}px`;
+
+      const chatX = Math.max(142, Math.min(innerWidth - 142, capriX));
+      const chatTop = Math.max(54, innerHeight - dockBottom - 40);
+      quickChatEl.style.left = `${chatX}px`;
+      quickChatEl.style.top = `${chatTop}px`;
+    }
+
+    function syncQuickDockState() {
+      const muted = Boolean(appState?.config_summary?.tts_muted);
+      qdMuteEl.textContent = muted ? '🔇' : '🔊';
+      qdMuteEl.classList.toggle('active', muted);
+      qdMicEl.classList.toggle('active', quickMicActive);
+      const qd = appState?.i18n?.strings?.ui?.quick_dock || {};
+      if (qd.chat_placeholder) qcInputEl.placeholder = qd.chat_placeholder;
+      if (qd.mic_tip) qdMicEl.title = qd.mic_tip;
+      if (qd.chat_tip) qdCoreEl.title = qd.chat_tip;
+      if (qd.mute_tip) qdMuteEl.title = qd.mute_tip;
+      if (qd.teleport_tip) qdTpEl.title = qd.teleport_tip;
+      if (qd.console_tip) qdMenuEl.title = qd.console_tip;
+    }
+
+    quickDockEl.addEventListener('pointerenter', () => { quickDockHovered = true; touchInteraction(); });
+    quickDockEl.addEventListener('pointerleave', () => { quickDockHovered = false; quickDockHideAt = performance.now() + 1400; });
+    quickChatEl.addEventListener('pointerenter', () => { quickDockHovered = true; touchInteraction(); });
+    quickChatEl.addEventListener('pointerleave', () => { quickDockHovered = false; });
+
+    qdCoreEl.addEventListener('click', () => { touchInteraction(); setQuickChatOpen(!quickChatOpen); });
+    qdMenuEl.addEventListener('click', () => { touchInteraction(); setDrawerOpen(!drawerOpen); });
+    qdMuteEl.addEventListener('click', async () => {
+      touchInteraction();
+      const nextMuted = !Boolean(appState?.config_summary?.tts_muted);
+      await fetch('/api/config', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ app: { tts: { muted: nextMuted } } }),
+      }).catch(() => {});
+      await refreshState();
+      syncQuickDockState();
+    });
+    qdMicEl.addEventListener('click', async () => {
+      touchInteraction();
+      if (!quickMicActive) {
+        quickMicActive = true;
+        syncQuickDockState();
+        showSpeech(consoleUI.tr('ui.listening'), 15);
+        await fetch('/api/mic/start', { method: 'POST' }).catch(() => {});
+      } else {
+        quickMicActive = false;
+        syncQuickDockState();
+        showSpeech(consoleUI.tr('ui.transcribing'), 10);
+        const res = await (await fetch('/api/mic/stop', { method: 'POST' })).json().catch(() => null);
+        if (res?.reply) showSpeech(res.reply, res.audio?.duration || 2.5);
+        else if (res?.error) showSpeech(res.error, 2);
+        await refreshState();
+      }
+    });
+
+    async function submitQuickChat() {
+      const txt = qcInputEl.value.trim();
+      if (!txt) return;
+      touchInteraction();
+      qcInputEl.value = '';
+      setQuickChatOpen(false);
+      await sendChat(txt);
+    }
+    qcSendEl.addEventListener('click', submitQuickChat);
+    qcInputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        submitQuickChat();
+      } else if (e.key === 'Escape') {
+        setQuickChatOpen(false);
+      }
+    });
+
+    // ── Lightning Teleport & Optional Desktop Roaming ─────────
+    let teleportState = null; // { phase: 'out'|'in', t, dur, destX }
+    let nextRoamAt = 0;
+
+    function scheduleNextRoam() {
+      const rcfg = appState?.animations?.roaming || animCfg.roaming || {};
+      const enabled = Boolean(appState?.config_summary?.roaming_enabled ?? rcfg.enabled ?? false);
+      if (!enabled || showcase) {
+        nextRoamAt = 0;
+        return;
+      }
+      const baseSec = Math.max(30, Math.min(1800, Number(appState?.config_summary?.roaming_interval ?? rcfg.interval_seconds ?? 120)));
+      const jitter = Number(rcfg.jitter_ratio ?? 0.2);
+      const mult = 1 + (Math.random() * 2 - 1) * jitter;
+      nextRoamAt = performance.now() + baseSec * mult * 1000;
+    }
+
+    function triggerLightningTeleport(destXOverride = null, notifyReaction = true) {
+      if (showcase || dragging || airborne) return;
+      const rcfg = appState?.animations?.roaming || animCfg.roaming || {};
+      const dur = Math.max(0.16, Math.min(0.8, Number(rcfg.teleport_duration_sec ?? 0.34)));
+      const minX = 95, maxX = Math.max(minX + 40, innerWidth - 95);
+      let destX = destXOverride;
+      if (destX === null || destX === undefined) {
+        for (let i = 0; i < 6; i++) {
+          const cand = minX + Math.random() * (maxX - minX);
+          if (Math.abs(cand - capriX) >= Math.min(260, (maxX - minX) * 0.45)) {
+            destX = cand;
+            break;
+          }
+        }
+        if (destX === null || destX === undefined) destX = capriX > innerWidth * 0.5 ? minX + 80 : maxX - 80;
+      }
+      walkingIn = false;
+      sliding = false;
+      vx = 0; vy = 0;
+      teleportState = { phase: 'out', t: 0, dur: dur * 0.5, destX: Math.max(minX, Math.min(maxX, destX)), notifyReaction };
+      rig.triggerTeleportFlash(dur + 0.14);
+      scheduleNextRoam();
+    }
+
+    qdTpEl.addEventListener('click', () => { touchInteraction(); triggerLightningTeleport(null, true); });
+
+    function resetPositionAndZoom() {
+      walkingIn = false;
+      airborne = false;
+      sliding = false;
+      teleportState = null;
+      vx = 0; vy = 0;
+      applyZoom(1.0);
+      capriX = innerWidth * targetRatio;
+      capriY = FLOOR_Y;
+      rig.setAnimation('idle_sit');
+      rig.root.scale.setScalar(pxPerUnit);
+      pushHitRects(true);
     }
 
     // ── Hidden Head-Click Menu / Console ──────────────────────
@@ -262,6 +556,8 @@
     async function refreshState() {
       try {
         appState = await (await fetch('/api/state')).json();
+        syncQuickDockState();
+        scheduleNextRoam();
         if (drawerOpen) consoleUI.render();
       } catch {}
     }
@@ -289,28 +585,88 @@
       sendChat,
       onToggleDrawer: setDrawerOpen,
       onTriggerAnim: (anim) => {
+        touchInteraction();
         if (anim === 'walk_in') {
           capriX = innerWidth + 130;
-          capriY = 8;
+          capriY = FLOOR_Y;
           walkingIn = true;
           rig.setAnimation('walk_in');
         } else if (anim === 'toggle_sit') {
           rig.setAnimation(rig.getAnimation() === 'idle_sit' ? 'idle_stand' : 'idle_sit');
+        } else if (anim === 'teleport') {
+          triggerLightningTeleport(null, true);
+        } else if (anim === 'reset_pose') {
+          resetPositionAndZoom();
         } else {
           rig.setAnimation(anim);
         }
       },
     });
+    syncQuickDockState();
+    scheduleNextRoam();
 
-    // Keyboard shortcut backup (Cmd/Ctrl+Shift+K)
+    // Keyboard shortcut backup (Cmd/Ctrl+Shift+K for Console, Escape closes Quick Chat or Console)
     addEventListener('keydown', (e) => {
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setDrawerOpen(!drawerOpen);
-      } else if (e.key === 'Escape' && drawerOpen) {
-        setDrawerOpen(false);
+      } else if (e.key === 'Escape') {
+        if (quickChatOpen) setQuickChatOpen(false);
+        else if (drawerOpen) setDrawerOpen(false);
       }
     });
+
+    // Mouse wheel over Capri smoothly scales her zoom (0.65x .. 1.65x)
+    canvas.addEventListener('wheel', (e) => {
+      if (showcase) return;
+      if (!hitPartAt(e.clientX, e.clientY)) return;
+      e.preventDefault();
+      touchInteraction();
+      const step = e.deltaY < 0 ? 0.08 : -0.08;
+      applyZoom(userZoom + step);
+    }, { passive: false });
+
+    // Gentle back-and-forth headpat gesture detector (without clicking!)
+    let patLastX = null;
+    let patDir = 0;
+    let patSwings = 0;
+    let patWindowStart = 0;
+    let patCooldownUntil = 0;
+
+    function detectHeadpat(clientX) {
+      const now = performance.now();
+      if (now < patCooldownUntil) return;
+      if (patLastX === null || now - patWindowStart > 1000) {
+        patLastX = clientX;
+        patDir = 0;
+        patSwings = 0;
+        patWindowStart = now;
+        return;
+      }
+      const dx = clientX - patLastX;
+      if (Math.abs(dx) < 12) return;
+      const dir = dx > 0 ? 1 : -1;
+      if (patDir !== 0 && dir !== patDir) {
+        patSwings += 1;
+        if (patSwings >= 3) {
+          patSwings = 0;
+          patDir = 0;
+          patLastX = null;
+          patCooldownUntil = now + 2600;
+          touchInteraction();
+          rig.setAnimation('headpat');
+          fetch('/api/interact', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ part: 'headpat', speak: false }),
+          }).then((r) => r.json()).then((react) => {
+            if (react?.reply) showSpeech(react.reply, 1.8);
+          }).catch(() => {});
+          return;
+        }
+      }
+      patDir = dir;
+      patLastX = clientX;
+    }
 
     // ── Raycasting: Head Click -> Menu | Hand/Arm Grab -> Drag & Drop | Torso -> Poke ─
     const raycaster = new THREE.Raycaster();
@@ -446,6 +802,14 @@
         canvas.style.cursor = hoverPart
           ? (hoverPart.includes('hand') || hoverPart.includes('arm') || airborne ? 'grab' : 'pointer')
           : 'default';
+        if (hoverPart) {
+          revealQuickDock(2400);
+          if (hoverPart === 'head') detectHeadpat(e.clientX);
+          else { patLastX = null; patSwings = 0; }
+        } else {
+          patLastX = null;
+          patSwings = 0;
+        }
       }
     });
 
@@ -540,6 +904,18 @@
         const dr = drawerEl.getBoundingClientRect();
         if (dr.width > 10 && dr.height > 10) {
           rects.push({ x: dr.left, y: dr.top, w: dr.width, h: dr.height });
+        }
+      }
+      if (quickDockVisible) {
+        const qdr = quickDockEl.getBoundingClientRect();
+        if (qdr.width > 10 && qdr.height > 10) {
+          rects.push({ x: qdr.left - 4, y: qdr.top - 4, w: qdr.width + 8, h: qdr.height + 8 });
+        }
+      }
+      if (quickChatOpen) {
+        const qcr = quickChatEl.getBoundingClientRect();
+        if (qcr.width > 10 && qcr.height > 10) {
+          rects.push({ x: qcr.left - 4, y: qcr.top - 4, w: qcr.width + 8, h: qcr.height + 8 });
         }
       }
       window.pywebview.api.set_hit_rects(rects, dragging);
@@ -695,6 +1071,52 @@
         }
       }
 
+      // 2b. Lightning Teleport dissolve & re-materialize
+      if (teleportState) {
+        teleportState.t += dt;
+        const p = Math.min(1, teleportState.t / teleportState.dur);
+        if (teleportState.phase === 'out') {
+          const sScale = Math.max(0.05, 1 - p);
+          rig.root.scale.set(pxPerUnit * sScale, pxPerUnit * (1 + p * 0.45), pxPerUnit * sScale);
+          if (p >= 1) {
+            capriX = teleportState.destX;
+            capriY = FLOOR_Y;
+            teleportState.phase = 'in';
+            teleportState.t = 0;
+            rig.setAnimation('happy_hop');
+            if (teleportState.notifyReaction) {
+              fetch('/api/interact', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ part: 'teleport', speak: false }),
+              }).then((r) => r.json()).then((react) => {
+                if (react?.reply) showSpeech(react.reply, 1.8);
+              }).catch(() => {});
+            }
+          }
+        } else {
+          const sScale = Math.min(1, 0.15 + p * 0.85);
+          rig.root.scale.set(pxPerUnit * sScale, pxPerUnit * (1 + (1 - p) * 0.35), pxPerUnit * sScale);
+          if (p >= 1) {
+            rig.root.scale.setScalar(pxPerUnit);
+            teleportState = null;
+          }
+        }
+      }
+
+      // 2c. Optional Desktop Roaming scheduler (pauses during any user interaction, chat, audio, or sleep)
+      if (nextRoamAt > 0 && performance.now() >= nextRoamAt) {
+        const busy = dragging || airborne || sliding || walkingIn || drawerOpen || quickChatOpen
+          || quickMicActive || Boolean(teleportState)
+          || currentState === 'listening' || currentState === 'thinking'
+          || rig.getAnimation() === 'sleepy'
+          || (performance.now() - lastInteractionAt < 12000);
+        if (busy) {
+          nextRoamAt = performance.now() + 8000;
+        } else {
+          triggerLightningTeleport(null, false);
+        }
+      }
+
       rig.root.position.set(capriX, capriY, 0);
 
       // 3. Lip-sync smoothing & auto-fade speech bubble when silent
@@ -703,11 +1125,28 @@
       smoothMouth += (rawMouth - smoothMouth) * smoothFactor;
       const talking = smoothMouth > 0.04;
 
+      // Update Signal Core live state indicator & auto-hide Quick-Dock when idle
+      const coreState = quickMicActive || currentState === 'listening'
+        ? 'listening'
+        : currentState === 'thinking'
+          ? 'thinking'
+          : talking
+            ? 'speaking'
+            : 'idle';
+      if (qdCoreEl.dataset.state !== coreState) qdCoreEl.dataset.state = coreState;
+
+      if (quickDockVisible && !quickDockHovered && !quickChatOpen && !quickMicActive && performance.now() > quickDockHideAt) {
+        quickDockVisible = false;
+        quickDockEl.classList.remove('visible');
+        pushHitRects(true);
+      }
+
       if (bubbleHideAt > 0 && !talking && performance.now() > bubbleHideAt && currentState !== 'listening' && currentState !== 'thinking') {
         bubbleEl.classList.remove('visible');
         bubbleHideAt = 0;
       }
       positionSpeechBubble();
+      positionQuickDock();
 
       // 4. Update articulated full-body 3D Capri rig
       rig.update(dt, elapsed, {

@@ -108,6 +108,8 @@ class CapriCompanion:
     def speak_line(self, text: str, *, mood: str = "happy", animation: str | None = None) -> dict[str, Any]:
         """Speak an arbitrary line (used by reactions, greetings, or custom kits)."""
         self.set_avatar_state("completed", mood=mood, subtitle=text, animation=animation)
+        if self.cfg.get("tts_muted", False):
+            return {"ok": True, "muted": True}
         try:
             meta = tts.speak(text, self.cfg)
             if self._speech_callback is not None:
@@ -152,6 +154,42 @@ class CapriCompanion:
             "t3": self.t3.status(),
         }
 
+    @staticmethod
+    def _process_rss_mb() -> float:
+        try:
+            import platform
+            if platform.system() == "Windows":
+                import ctypes
+                from ctypes import wintypes
+
+                class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+                    _fields_ = [
+                        ("cb", wintypes.DWORD),
+                        ("PageFaultCount", wintypes.DWORD),
+                        ("PeakWorkingSetSize", ctypes.c_size_t),
+                        ("WorkingSetSize", ctypes.c_size_t),
+                        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                        ("PagefileUsage", ctypes.c_size_t),
+                        ("PeakPagefileUsage", ctypes.c_size_t),
+                    ]
+
+                pmc = PROCESS_MEMORY_COUNTERS()
+                pmc.cb = ctypes.sizeof(pmc)
+                hproc = ctypes.windll.kernel32.GetCurrentProcess()
+                if ctypes.windll.psapi.GetProcessMemoryInfo(hproc, ctypes.byref(pmc), pmc.cb):
+                    return round(pmc.WorkingSetSize / (1024 * 1024), 1)
+            else:
+                import resource
+                rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+                div = (1024 * 1024) if platform.system() == "Darwin" else 1024
+                return round(rss / div, 1)
+        except Exception:
+            pass
+        return 0.0
+
     def snapshot(self) -> dict[str, Any]:
         with self._state_lock:
             avatar_state = {
@@ -177,11 +215,21 @@ class CapriCompanion:
                 "language": self.cfg.get("language", "en"),
                 "llm_provider": self.cfg.get("llm_provider", "claude_cli"),
                 "model": self.cfg.get("model", "haiku"),
+                "llm_fallback_provider": self.cfg.get("llm_fallback_provider", "agy_cli"),
+                "llm_fallback_model": self.cfg.get("llm_fallback_model", "gemini-4-hydrogen-low"),
+                "communication_style": self.cfg.get("communication_style", "wild"),
                 "asr": self.cfg.get("asr", "local"),
                 "tts": self.cfg.get("tts", "kokoro"),
+                "tts_muted": bool(self.cfg.get("tts_muted", False)),
                 "voice_speed": self.cfg.get("kokoro", {}).get("speed", 1.13),
                 "speech_fade_seconds": self.cfg.get("viewer", {}).get("speech_fade_seconds", 5.5),
                 "avatar_mode": self.cfg.get("avatar_mode", "capri_3d"),
+                "roaming_enabled": bool(self.cfg.get("animations", {}).get("roaming", {}).get("enabled", False)),
+                "roaming_interval": int(self.cfg.get("animations", {}).get("roaming", {}).get("interval_seconds", 120)),
+                "scale": float(self.cfg.get("character", {}).get("appearance", {}).get("scale", 1.0)),
+            },
+            "resources": {
+                "rss_mb": self._process_rss_mb(),
             },
             "policy": self.store.get_policy(),
             "telemetry": self.store.get_telemetry(),
@@ -200,9 +248,11 @@ class CapriCompanion:
         user = self.cfg.get("user_name", "Maxi")
         reaction_map = {
             "head_click": ("reactions.head_click", "mischievous", "head_click"),
+            "headpat": ("reactions.headpat", "happy", "headpat"),
             "grabbed": ("reactions.grabbed", "surprised", "grabbed_hand"),
             "dropped": ("reactions.dropped", "happy", "landing"),
             "thrown": ("reactions.thrown", "surprised", "thrown"),
+            "teleport": ("reactions.teleport", "mischievous", "happy_hop"),
             "poked": ("reactions.poked", "mischievous", "poke_torso"),
         }
         key, mood, anim = reaction_map.get(part, ("reactions.poked", "neutral", "poke_torso"))

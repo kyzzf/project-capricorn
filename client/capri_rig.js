@@ -874,8 +874,13 @@ export function createCapriRig(appearance = {}, animConfig = {}) {
   let airVx = 0;
   let airVy = 0;
   let bounceRecoil = 0;
+  let teleportBurstRem = 0;
   let grabbedPart = null;
   let dragVx = 0;
+
+  function triggerTeleportFlash(sec = 0.38) {
+    teleportBurstRem = Math.max(teleportBurstRem, sec);
+  }
 
   let snapNextFrame = false;
 
@@ -1081,6 +1086,18 @@ export function createCapriRig(appearance = {}, animConfig = {}) {
       rShZ = 0.46 - bump * 0.38; lShZ = -0.30 + bump * 0.28;
       headRotZ = 0.20 * bump - 0.08;
       if (p >= 1) setAnimation('idle_sit');
+    } else if (currentAnim === 'headpat') {
+      const p = Math.min(1, animElapsed / (animConfig.reactions?.headpat_sec ?? 1.05));
+      const nuzzle = Math.sin(p * Math.PI * 3) * (1 - p * 0.4);
+      const dip = Math.sin(p * Math.PI);
+      pelvisY = 1.48 - dip * 0.06;
+      rHipZ = -1.48; rKneeZ = 2.86; lHipZ = 1.16; lKneeZ = -1.78 - nuzzle * 0.22;
+      torsoRotZ = nuzzle * 0.08;
+      rShZ = 0.62 + dip * 0.16; rElbZ = 0.85;
+      lShZ = -0.52 - dip * 0.16; lElbZ = -0.85;
+      headRotZ = -0.06 + nuzzle * 0.22;
+      headRotX = 0.08 * dip;
+      if (p >= 1) setAnimation('idle_sit');
     } else if (currentAnim === 'poke_torso') {
       const p = Math.min(1, animElapsed / (animConfig.reactions?.poke_react_sec ?? 0.85));
       const recoil = Math.sin(p * Math.PI * 2) * (1 - p);
@@ -1203,7 +1220,7 @@ export function createCapriRig(appearance = {}, animConfig = {}) {
       }
     }
 
-    const showWink = (forceWink || idleWinkRem > 0 || mood === 'mischievous' || currentAnim === 'head_click')
+    const showWink = (forceWink || idleWinkRem > 0 || mood === 'mischievous' || currentAnim === 'head_click' || currentAnim === 'headpat')
       && currentAnim !== 'glitch_eyes' && currentAnim !== 't3_hack';
     const showMultiEyes = (currentAnim === 'glitch_eyes' || currentAnim === 't3_hack' || state === 'synthesizing');
     const open = Math.min(1.0, mouthLevel * jawGain);
@@ -1221,10 +1238,12 @@ export function createCapriRig(appearance = {}, animConfig = {}) {
       elapsed,
     });
 
-    hackBurstGroup.visible = (currentAnim === 't3_hack' || state === 'dispatching');
+    if (teleportBurstRem > 0) teleportBurstRem = Math.max(0, teleportBurstRem - dt);
+    hackBurstGroup.visible = (currentAnim === 't3_hack' || state === 'dispatching' || teleportBurstRem > 0);
     if (hackBurstGroup.visible) {
-      hackBurstGroup.rotation.z = Math.sin(elapsed * 22) * 0.16;
-      hackBurstGroup.scale.setScalar(0.92 + Math.sin(elapsed * 28) * 0.14);
+      const boost = teleportBurstRem > 0 ? 1.38 : 1.0;
+      hackBurstGroup.rotation.z = Math.sin(elapsed * (teleportBurstRem > 0 ? 42 : 22)) * (teleportBurstRem > 0 ? 0.55 : 0.16);
+      hackBurstGroup.scale.setScalar((0.92 + Math.sin(elapsed * 28) * 0.14) * boost);
     }
   }
 
@@ -1237,6 +1256,7 @@ export function createCapriRig(appearance = {}, animConfig = {}) {
     startThrow,
     setAirVelocity,
     onBounce,
+    triggerTeleportFlash,
     endGrab,
     setDragVelocity,
     update,

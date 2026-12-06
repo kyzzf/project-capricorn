@@ -94,11 +94,27 @@ ui:
   settings_tab:
     title: "Konfig & Språk"
     language_label: "Språkpaket"
+    style_label: "Samtalsstil"
+    brain_label: "Primär hjärna"
+    roaming_label: "Skrivbordsroaming (automatiska blixtteleporter)"
+    roaming_interval_label: "Intervall mellan förflyttningar (sek, 30–1800)"
     speech_fade_label: "Pratbubbla försvinner efter (sek)"
     voice_speed_label: "Rösthastighet"
+    voice_muted_label: "Tysta röstsvar"
     avatar_mode_label: "Avatarläge"
+    gallery_title: "Avatar-galleri & Kontroller"
+    teleport_btn: "⚡ Blixtteleport"
+    reset_pose_btn: "Återställ position & zoom"
     save_btn: "Spara konfig"
     quit_btn: "Stäng Capri"
+  mikoshi_search_placeholder: "Sök i Mikoshi på nyckel, nivå eller innehåll..."
+  quick_dock:
+    chat_placeholder: "Prata med Capri... (Enter skickar, Esc stänger)"
+    mic_tip: "Röstprat"
+    chat_tip: "Snabbchatt"
+    mute_tip: "Tysta / slå på röst"
+    teleport_tip: "Blixtteleport"
+    console_tip: "Öppna konsol"
 
 replies:
   greeting_walk_in: "Tja {user_name}~ Har gjort mig hemmastadd på aktivitetsfältet."
@@ -143,6 +159,14 @@ reactions:
     - "Hallå, akta håret~"
     - "Menyn? Varsågod."
     - "Boop. Här har du konsolen."
+  headpat:
+    - "Mmm~ okej, den bjuder jag på, {user_name}."
+    - "Akta, du kommer ge mitt hår statisk elektricitet~"
+    - "Hehe—klapp sparad i Mikoshi."
+  teleport:
+    - "Blinka så missar du mig~"
+    - "Zap! Bättre utsikt härifrån."
+    - "Ny plats, samma kaos~"
   grabbed:
     - "Oj—hallå! Försiktig med armarna!"
     - "Weee! Vart ska vi, {user_name}?"

@@ -53,6 +53,7 @@ asr:
 tts:
   backend: kokoro          # kokoro | system | sovits | edge
   fallback: system
+  muted: false             # Toggle live from Capri's quick dock or Config tab
   kokoro:
     model_path: models/kokoro/kokoro-v1.0.onnx
     voices_path: models/kokoro/voices-v1.0.bin

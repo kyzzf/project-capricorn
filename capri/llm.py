@@ -213,6 +213,14 @@ def generate_reply(
 
     locale = cfg.get("language", "en")
     system_parts = [rendered_prompt]
+    style_key = str(cfg.get("communication_style", "")).strip().lower()
+    style_map = cfg.get("communication_styles") or {}
+    if style_key and isinstance(style_map, dict) and style_map.get(style_key):
+        try:
+            style_note = str(style_map[style_key]).format(user_name=user_name, name=cfg.get("name", "Capri"))
+        except Exception:
+            style_note = str(style_map[style_key])
+        system_parts.append(style_note)
     if locale and locale != "en":
         system_parts.append(f"Respond in language locale `{locale}` while keeping the `[mood:...]` / `[anim:...]` / `[t3:...]` tags in English.")
     if memory_context:

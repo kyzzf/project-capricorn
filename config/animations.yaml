@@ -43,10 +43,17 @@ grab_drag:
 
 reactions:
   head_click_sec: 0.55
+  headpat_sec: 1.05
   poke_react_sec: 0.85
   happy_hop_sec: 1.1
   t3_hack_burst_sec: 1.8
   multi_eye_glitch_sec: 1.2
+
+roaming:
+  enabled: false                  # Optional automatic lightning teleports along the taskbar (off by default)
+  interval_seconds: 120           # Minimum seconds between automatic teleports (30 .. 1800)
+  jitter_ratio: 0.20              # +/-20% timing jitter so movement feels natural
+  teleport_duration_sec: 0.34     # Lightning dissolve & re-materialize duration
 
 lipsync:
   fps: 30
