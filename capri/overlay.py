@@ -381,11 +381,12 @@ def _install_windows_clickthrough(
         WS_EX_TOOLWINDOW = 0x00000080
         WS_EX_LAYERED = 0x00080000
         WS_EX_NOACTIVATE = 0x08000000
-        LWA_COLORKEY = 0x00000001
+        LWA_ALPHA = 0x00000002
         HWND_TOPMOST = -1
         SWP_NOMOVE = 0x0002
         SWP_NOSIZE = 0x0001
         SWP_NOACTIVATE = 0x0010
+        SWP_FRAMECHANGED = 0x0020
         SW_HIDE = 0
         SW_SHOWNOACTIVATE = 4
         VK_LBUTTON = 0x01
@@ -396,13 +397,19 @@ def _install_windows_clickthrough(
         DWMWA_COLOR_NONE = 0xFFFFFFFE
         DWMWA_SYSTEMBACKDROP_TYPE = 38
         DWMSBT_NONE = 1
-        # Unused chroma key #010203 (BGR = 0x00030201) — never appears in Capri's #07060d black body!
-        KEY_COLOR_BGR = 0x00030201
 
-        # Synchronously apply Form + WebView2 BackColor and TransparencyKey on the WinForms UI thread
-        # AFTER WebView2 has finished loading (does not recreate the HWND; punches out #010203 cleanly).
-        # Never set ShowInTaskbar here (that destroys/recreates the HWND and aborts WebView2);
-        # WS_EX_TOOLWINDOW below hides the taskbar button without recreating the handle.
+        class _MARGINS(ctypes.Structure):
+            _fields_ = [
+                ("cxLeftWidth", ctypes.c_int),
+                ("cxRightWidth", ctypes.c_int),
+                ("cyTopHeight", ctypes.c_int),
+                ("cyBottomHeight", ctypes.c_int),
+            ]
+
+        # Use DWM per-pixel alpha glass (DwmExtendFrameIntoClientArea(-1) + BackColor=Black + DWMSBT_NONE)
+        # instead of LWA_COLORKEY/TransparencyKey: WebView2 renders via DirectComposition outside the Form's
+        # GDI surface, so LWA_COLORKEY makes 100% of WebView2 permanently click-through even without WS_EX_TRANSPARENT.
+        # With DWM glass + WS_EX_LAYERED (LWA_ALPHA=255), toggling WS_EX_TRANSPARENT cleanly toggles clicks!
         if native is not None:
             try:
                 import System
@@ -410,12 +417,12 @@ def _install_windows_clickthrough(
 
                 def _apply_winforms() -> None:
                     try:
-                        key_color = Color.FromArgb(255, 1, 2, 3)
-                        native.BackColor = key_color
+                        native.TransparencyKey = Color.Empty
+                        native.BackColor = Color.Black
                         wv_ctrl = getattr(native, "webview", None)
                         if wv_ctrl is not None:
-                            wv_ctrl.BackColor = key_color
-                        native.TransparencyKey = key_color
+                            wv_ctrl.BackColor = Color.Black
+                            wv_ctrl.DefaultBackgroundColor = Color.Transparent
                         native.TopMost = True
                         native.Invalidate(True)
                         native.Update()
@@ -429,12 +436,18 @@ def _install_windows_clickthrough(
             except Exception as exc:
                 print(f"[overlay] Windows UI-thread invoke warning: {exc}", flush=True)
 
+        # Allow the Console drawer to receive keyboard focus once the user clicks Capri's head
+        try:
+            window.focus = True
+        except Exception:
+            pass
+
         # Refresh HWND in case WinForms updated it before WebView2 settled
         refreshed_hwnd, _ = _resolve_windows_hwnd(window, title)
         if refreshed_hwnd:
             hwnd = refreshed_hwnd
 
-        # Strip Windows 11 Mica backdrop / rounded corners / 1px border applied by pywebview 6
+        # Strip Windows 11 Mica backdrop / rounded corners / 1px border and extend DWM glass across full client area
         try:
             dwmapi.DwmSetWindowAttribute(
                 hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ctypes.byref(ctypes.c_int(DWMSBT_NONE)), 4
@@ -445,17 +458,21 @@ def _install_windows_clickthrough(
             dwmapi.DwmSetWindowAttribute(
                 hwnd, DWMWA_BORDER_COLOR, ctypes.byref(ctypes.c_uint(DWMWA_COLOR_NONE)), 4
             )
+            margins = _MARGINS(-1, -1, -1, -1)
+            dwmapi.DwmExtendFrameIntoClientArea(hwnd, ctypes.byref(margins))
         except Exception:
             pass
 
-        # Apply Win32 layered + click-through + toolwindow (hides taskbar button) + topmost without recreating HWND
+        # Apply Win32 layered (LWA_ALPHA=255) + click-through + toolwindow (hides taskbar button) + topmost
         cur_style = int(user32.GetWindowLongW(hwnd, GWL_EXSTYLE))
         base_style = cur_style | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
         user32.ShowWindow(hwnd, SW_HIDE)
         user32.SetWindowLongW(hwnd, GWL_EXSTYLE, base_style | WS_EX_TRANSPARENT)
-        user32.SetLayeredWindowAttributes(hwnd, KEY_COLOR_BGR, 0, LWA_COLORKEY)
+        user32.SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA)
         user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
-        user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+        user32.SetWindowPos(
+            hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_NOACTIVATE
+        )
 
         bridge._ignoring = True
         bridge.clickthrough_active = True
@@ -483,10 +500,15 @@ def _install_windows_clickthrough(
                     is_currently_ignoring = bool(cur & WS_EX_TRANSPARENT)
                     if want_ignore != is_currently_ignoring:
                         bridge._ignoring = want_ignore
-                        new_style = (cur | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT) if want_ignore else (
-                            (cur | WS_EX_LAYERED | WS_EX_TOOLWINDOW) & ~WS_EX_TRANSPARENT
+                        new_style = (
+                            (cur | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)
+                            if want_ignore
+                            else ((cur | WS_EX_LAYERED | WS_EX_TOOLWINDOW) & ~(WS_EX_TRANSPARENT | WS_EX_NOACTIVATE))
                         )
                         user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_style)
+                        user32.SetWindowPos(
+                            hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_NOACTIVATE
+                        )
                 except Exception:
                     try:
                         cur = int(user32.GetWindowLongW(hwnd, GWL_EXSTYLE))
@@ -585,6 +607,8 @@ def launch_overlay(url: str, cfg: dict[str, Any]) -> None:
 
     sys_name = platform.system()
     if sys_name == "Windows":
+        import os
+        os.environ.setdefault("WEBVIEW2_DEFAULT_BACKGROUND_COLOR", "0")
         _enable_windows_dpi_awareness()
 
     fullscreen_ct = bool(ocfg.get("fullscreen_clickthrough", True))
