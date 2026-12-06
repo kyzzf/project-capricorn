@@ -202,6 +202,7 @@ class CapriCompanion:
             "head_click": ("reactions.head_click", "mischievous", "head_click"),
             "grabbed": ("reactions.grabbed", "surprised", "grabbed_hand"),
             "dropped": ("reactions.dropped", "happy", "landing"),
+            "thrown": ("reactions.thrown", "surprised", "thrown"),
             "poked": ("reactions.poked", "mischievous", "poke_torso"),
         }
         key, mood, anim = reaction_map.get(part, ("reactions.poked", "neutral", "poke_torso"))

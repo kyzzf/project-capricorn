@@ -151,6 +151,10 @@ reactions:
     - "Nailed the landing."
     - "Comfy spot~"
     - "Okay, I'll stay right here."
+  thrown:
+    - "WHOA—HEY! Don't yeet the netrunner!"
+    - "Wheeee—wait, MY HAIR!"
+    - "Okay, that's going straight in Mikoshi's grudge log, {user_name}~"
   poked:
     - "Quit poking me, I'm digital, not squishy."
     - "Bored already, {user_name}?"

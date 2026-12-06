@@ -317,7 +317,7 @@ function createAnimeHeadCanvas(palette) {
       wink || mood === 'thinking' || mood === 'angry' || mood === 'sad'
       || anim === 'annoyed' || anim === 'thinking' || anim === 'sleepy'
     );
-    const isFangGrin = (talking && open > 0.34) || anim === 't3_hack' || anim === 'mischievous_grin';
+    const isFangGrin = (talking && open > 0.34) || anim === 't3_hack' || anim === 'mischievous_grin' || anim === 'thrown';
 
     if (isZigzag) {
       // Exact anime keyframe & Page 3/5 ultra-crisp delicate pure-white cat-zigzag (`\/\/\/`)
@@ -398,7 +398,7 @@ function createAnimeHeadCanvas(palette) {
 
     // 4. Huge Expressive Flat Cel-Shaded Studio Trigger Eyes filling the visor!
     const angryTilt = (mood === 'angry' || anim === 'annoyed') ? 1 : 0;
-    const manicScale = (anim === 't3_hack' || anim === 'mischievous_grin') ? 1.10 : 1.0;
+    const manicScale = (anim === 't3_hack' || anim === 'mischievous_grin' || anim === 'thrown') ? 1.12 : 1.0;
 
     // Viewer-left eye (prominent & cute)
     drawOpenTriggerEye(376, 568, 92 * manicScale, 86 * manicScale, -1, px, py, blink, angryTilt);
@@ -869,10 +869,19 @@ export function createCapriRig(appearance = {}, animConfig = {}) {
   let idleWinkRem = 0;
   let swingAngle = 0;
   let swingVel = 0;
+  let spinAngle = 0;
+  let spinVel = 0;
+  let airVx = 0;
+  let airVy = 0;
+  let bounceRecoil = 0;
   let grabbedPart = null;
   let dragVx = 0;
 
   let snapNextFrame = false;
+
+  function normalizeAngle(rad) {
+    return Math.atan2(Math.sin(rad), Math.cos(rad));
+  }
 
   function setAnimation(name, snap = false) {
     if (!name) return;
@@ -885,12 +894,61 @@ export function createCapriRig(appearance = {}, animConfig = {}) {
   function startGrab(part) {
     grabbedPart = part;
     currentAnim = part.includes('hand') ? 'grabbed_hand' : 'grabbed_arm';
+    pelvis.rotation.z = normalizeAngle(pelvis.rotation.z);
+    swingAngle = pelvis.rotation.z;
+    swingVel = 0;
+    spinAngle = 0;
+    spinVel = 0;
+    airVx = 0;
+    airVy = 0;
+    bounceRecoil = 0;
     animElapsed = 0;
     idleSeconds = 0;
   }
 
+  function startThrow(vx, vy) {
+    const spinGain = animConfig.grab_drag?.spin_gain ?? 0.0042;
+    grabbedPart = null;
+    currentAnim = 'thrown';
+    animElapsed = 0;
+    idleSeconds = 0;
+    airVx = vx;
+    airVy = vy;
+    spinAngle = normalizeAngle(pelvis.rotation.z);
+    const baseSpin = -vx * spinGain + (vx >= 0 ? -1 : 1) * Math.min(2.5, Math.abs(vy) * spinGain * 0.25);
+    spinVel = THREE.MathUtils.clamp(baseSpin, -14.0, 14.0);
+    bounceRecoil = 0;
+  }
+
+  function setAirVelocity(vx, vy) {
+    airVx = vx;
+    airVy = vy;
+  }
+
+  function onBounce(surface, vx, vy) {
+    const spinGain = animConfig.grab_drag?.spin_gain ?? 0.0042;
+    airVx = vx;
+    airVy = vy;
+    bounceRecoil = 1.0;
+    if (surface === 'wall') {
+      spinVel = THREE.MathUtils.clamp(-spinVel * 0.65 - vx * spinGain * 0.45, -14.0, 14.0);
+    } else if (surface === 'ceiling') {
+      spinVel = THREE.MathUtils.clamp(-spinVel * 0.55 - vx * spinGain * 0.35, -12.0, 12.0);
+    } else {
+      spinVel = THREE.MathUtils.clamp(spinVel * 0.45 - vx * spinGain * 0.5, -10.0, 10.0);
+    }
+  }
+
   function endGrab() {
     grabbedPart = null;
+    pelvis.rotation.z = normalizeAngle(pelvis.rotation.z);
+    swingAngle = 0;
+    swingVel = 0;
+    spinAngle = 0;
+    spinVel = 0;
+    airVx = 0;
+    airVy = 0;
+    bounceRecoil = 0;
     currentAnim = 'landing';
     animElapsed = 0;
   }
@@ -987,6 +1045,26 @@ export function createCapriRig(appearance = {}, animConfig = {}) {
       }
       headRotZ = -swingAngle * 0.55;
       dragVx *= 0.82;
+    } else if (currentAnim === 'thrown') {
+      spinVel *= Math.pow(0.992, dt * 60);
+      spinAngle += spinVel * dt;
+      if (bounceRecoil > 0) bounceRecoil = Math.max(0, bounceRecoil - dt * 5.2);
+
+      const flail = Math.sin(elapsed * 18.0);
+      const flailOpp = Math.cos(elapsed * 16.5);
+      pelvisY = 2.38 - bounceRecoil * 0.24;
+      pelvisRotZ = spinAngle;
+      torsoRotZ = THREE.MathUtils.clamp(-airVx * 0.00018, -0.28, 0.28) + flail * 0.12;
+      rHipZ = -0.34 + flail * 0.52;
+      rKneeZ = 0.65 + Math.abs(flail) * 0.55;
+      lHipZ = 0.34 + flailOpp * 0.52;
+      lKneeZ = -0.65 - Math.abs(flailOpp) * 0.55;
+      rShZ = -2.10 + flail * 0.45;
+      rElbZ = 0.32 + Math.abs(flail) * 0.25;
+      lShZ = 2.10 - flailOpp * 0.45;
+      lElbZ = -0.32 - Math.abs(flailOpp) * 0.25;
+      headRotZ = THREE.MathUtils.clamp(spinVel * 0.04, -0.35, 0.35) + flail * 0.08;
+      swingAngle = THREE.MathUtils.clamp(-airVx * 0.0004, -0.65, 0.65);
     } else if (currentAnim === 'landing') {
       const p = Math.min(1, animElapsed / (animConfig.grab_drag?.landing_bounce_sec ?? 0.45));
       const squash = Math.sin(p * Math.PI);
@@ -1064,7 +1142,7 @@ export function createCapriRig(appearance = {}, animConfig = {}) {
     }
 
     pelvis.position.y = lerp(pelvis.position.y, pelvisY, s);
-    pelvis.rotation.z = lerp(pelvis.rotation.z, pelvisRotZ, s);
+    pelvis.rotation.z = currentAnim === 'thrown' ? pelvisRotZ : lerp(pelvis.rotation.z, pelvisRotZ, s);
     pelvis.rotation.y = lerp(pelvis.rotation.y, pelvisRotY, s);
     torso.rotation.x = lerp(torso.rotation.x, torsoRotX, s);
     torso.rotation.z = lerp(torso.rotation.z, torsoRotZ, s);
@@ -1156,6 +1234,9 @@ export function createCapriRig(appearance = {}, animConfig = {}) {
     getAnimation: () => currentAnim,
     setAnimation,
     startGrab,
+    startThrow,
+    setAirVelocity,
+    onBounce,
     endGrab,
     setDragVelocity,
     update,

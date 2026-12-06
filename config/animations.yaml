@@ -30,6 +30,16 @@ grab_drag:
   dangle_kick_amp: 0.42
   gravity_px_per_sec2: 1900.0     # Smooth drop & crouched spring landing when released above taskbar
   landing_bounce_sec: 0.45
+  throw_velocity_scale: 1.05      # Release flick velocity multiplier
+  throw_max_speed_px_per_sec: 2600.0
+  throw_min_speed_px_per_sec: 320.0
+  air_drag: 0.992                 # Per-60Hz-frame horizontal air drag while airborne
+  wall_bounce_restitution: 0.62   # Rebound off left/right monitor edges
+  ceiling_bounce_restitution: 0.55
+  floor_bounce_restitution: 0.42  # Bounce on taskbar when slammed hard
+  floor_bounce_min_vy: 380.0
+  floor_slide_friction: 0.86      # Per-60Hz-frame horizontal slide damping on taskbar
+  spin_gain: 0.0042               # Angular tumble spin proportional to throw velocity
 
 reactions:
   head_click_sec: 0.55

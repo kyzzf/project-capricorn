@@ -177,18 +177,24 @@
     rig.root.scale.setScalar(pxPerUnit);
     scene.add(rig.root);
 
-    // ── Avatar Screen Position, Walk-In Entrance & Gravity Drop Physics ─
+    // ── Avatar Screen Position, Walk-In Entrance & Throw/Bounce Physics ─
+    const FLOOR_Y = 8; // 8px above bottom taskbar edge (Y=0 is bottom in Ortho!)
     const targetRatio = animCfg.entrance?.target_x_ratio ?? 0.84;
     let capriX = showcase ? innerWidth * 0.5 : (animCfg.entrance?.enabled !== false ? innerWidth + 130 : innerWidth * targetRatio);
-    let capriY = showcase ? (innerHeight - capriPixelHeight) * 0.5 : 8; // 8px above bottom taskbar edge (Y=0 is bottom in Ortho!)
+    let capriY = showcase ? (innerHeight - capriPixelHeight) * 0.5 : FLOOR_Y;
     let targetX = innerWidth * targetRatio;
     let walkingIn = !showcase && (animCfg.entrance?.enabled !== false);
+    let vx = 0;
     let vy = 0;
-    let falling = false;
+    let airborne = false;
+    let sliding = false;
     let dragging = false;
+    let dragPointerId = null;
+    let pendingBodyDrag = null;
     let dragOffsetX = 0;
     let dragOffsetY = 0;
     let lastDragClientX = 0;
+    let dragSamples = [];
 
     if (showcase) {
       if (showcase === 'stand') rig.setAnimation('idle_stand', true);
@@ -326,29 +332,67 @@
       return null;
     }
 
+    function beginGrabDrag(e, part, notifyServer = true) {
+      dragging = true;
+      dragPointerId = e.pointerId;
+      pendingBodyDrag = null;
+      walkingIn = false;
+      airborne = false;
+      sliding = false;
+      vx = 0;
+      vy = 0;
+      const worldY = innerHeight - e.clientY;
+      dragOffsetX = capriX - e.clientX;
+      dragOffsetY = capriY - worldY;
+      lastDragClientX = e.clientX;
+      dragSamples = [{ x: capriX, y: capriY, t: performance.now() }];
+      rig.startGrab(part);
+      try { canvas.setPointerCapture(e.pointerId); } catch {}
+      pushHitRects(true);
+      if (notifyServer) {
+        fetch('/api/interact', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ part: 'grabbed', speak: false }),
+        }).then((r) => r.json()).then((react) => {
+          if (react?.reply) showSpeech(react.reply, 1.5);
+        }).catch(() => {});
+      }
+    }
+
+    function computeReleaseVelocity() {
+      const now = performance.now();
+      const recent = dragSamples.filter((s) => now - s.t <= 105);
+      if (recent.length < 2) return { vx: 0, vy: 0 };
+      const oldest = recent[0];
+      const newest = recent[recent.length - 1];
+      if (now - newest.t > 75) return { vx: 0, vy: 0 };
+      const dtSec = Math.max(0.012, (newest.t - oldest.t) / 1000);
+      const scale = animCfg.grab_drag?.throw_velocity_scale ?? 1.05;
+      const maxSpeed = animCfg.grab_drag?.throw_max_speed_px_per_sec ?? 2600;
+      let rvx = ((newest.x - oldest.x) / dtSec) * scale;
+      let rvy = ((newest.y - oldest.y) / dtSec) * scale;
+      const speed = Math.hypot(rvx, rvy);
+      if (speed > maxSpeed) {
+        const k = maxSpeed / speed;
+        rvx *= k;
+        rvy *= k;
+      }
+      return { vx: rvx, vy: rvy };
+    }
+
     canvas.addEventListener('pointerdown', async (e) => {
       if (showcase) return;
       const part = hitPartAt(e.clientX, e.clientY);
       if (!part) return;
 
-      // 1. Grabbing her hands or arms picks her up and drags her anywhere across the screen!
-      if (part === 'left_hand' || part === 'right_hand' || part === 'left_arm' || part === 'right_arm') {
-        dragging = true;
-        walkingIn = false;
-        falling = false;
-        vy = 0;
-        const worldY = innerHeight - e.clientY;
-        dragOffsetX = capriX - e.clientX;
-        dragOffsetY = capriY - worldY;
-        lastDragClientX = e.clientX;
-        rig.startGrab(part);
-        canvas.setPointerCapture(e.pointerId);
-        pushHitRects();
-        const react = await (await fetch('/api/interact', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ part: 'grabbed', speak: false }),
-        })).json().catch(() => null);
-        if (react?.reply) showSpeech(react.reply, 1.5);
+      // 1. Grabbing her hands/arms (or catching her mid-flight) picks her up immediately!
+      if (
+        part === 'left_hand' || part === 'right_hand' || part === 'left_arm' || part === 'right_arm'
+        || airborne || sliding
+      ) {
+        const grabPart = (part === 'left_hand' || part === 'right_hand' || part === 'left_arm' || part === 'right_arm')
+          ? part : 'right_hand';
+        beginGrabDrag(e, grabPart, true);
         return;
       }
 
@@ -364,49 +408,110 @@
         return;
       }
 
-      // 3. Poking torso/body gives a cheeky reaction
-      rig.setAnimation('poke_torso');
-      const react = await (await fetch('/api/interact', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ part: 'poked', speak: false }),
-      })).json().catch(() => null);
-      if (react?.reply) showSpeech(react.reply, 1.5);
+      // 3. Torso/body: quick tap pokes her, dragging > 12px grabs & lets you throw her!
+      pendingBodyDrag = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+      };
+      try { canvas.setPointerCapture(e.pointerId); } catch {}
     });
 
     addEventListener('pointermove', (e) => {
       pointerNormX = (e.clientX - capriX) / Math.max(220, innerWidth * 0.35);
       pointerNormY = (innerHeight - e.clientY - (capriY + capriPixelHeight * 0.65)) / Math.max(220, innerHeight * 0.35);
+
+      if (pendingBodyDrag && e.pointerId === pendingBodyDrag.pointerId) {
+        if (Math.hypot(e.clientX - pendingBodyDrag.startX, e.clientY - pendingBodyDrag.startY) >= 12) {
+          beginGrabDrag(e, 'right_hand', true);
+        }
+        return;
+      }
+
       if (dragging) {
-        const vx = (e.clientX - lastDragClientX) * 60;
+        const instVx = (e.clientX - lastDragClientX) * 60;
         lastDragClientX = e.clientX;
-        rig.setDragVelocity(vx);
+        rig.setDragVelocity(instVx);
         capriX = Math.max(70, Math.min(innerWidth - 70, e.clientX + dragOffsetX));
         const worldY = innerHeight - e.clientY;
-        capriY = Math.max(8, Math.min(innerHeight - capriPixelHeight * 0.6, worldY + dragOffsetY));
+        const maxY = Math.max(FLOOR_Y + 40, innerHeight - capriPixelHeight * 0.72);
+        capriY = Math.max(FLOOR_Y, Math.min(maxY, worldY + dragOffsetY));
+        const now = performance.now();
+        dragSamples.push({ x: capriX, y: capriY, t: now });
+        while (dragSamples.length > 16 || (dragSamples.length > 2 && now - dragSamples[0].t > 120)) {
+          dragSamples.shift();
+        }
       } else if (!showcase) {
         const hoverPart = hitPartAt(e.clientX, e.clientY);
         canvas.style.cursor = hoverPart
-          ? (hoverPart.includes('hand') || hoverPart.includes('arm') ? 'grab' : 'pointer')
+          ? (hoverPart.includes('hand') || hoverPart.includes('arm') || airborne ? 'grab' : 'pointer')
           : 'default';
       }
     });
 
-    addEventListener('pointerup', async () => {
-      if (!dragging) return;
-      dragging = false;
-      pushHitRects();
-      if (capriY > 14) {
-        falling = true;
-        vy = 0;
-      } else {
-        rig.endGrab();
+    async function finishPointerRelease(e) {
+      if (pendingBodyDrag && (!e || e.pointerId === pendingBodyDrag.pointerId)) {
+        const pid = pendingBodyDrag.pointerId;
+        pendingBodyDrag = null;
+        try { canvas.releasePointerCapture(pid); } catch {}
+        rig.setAnimation('poke_torso');
+        const react = await (await fetch('/api/interact', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ part: 'poked', speak: false }),
+        })).json().catch(() => null);
+        if (react?.reply) showSpeech(react.reply, 1.5);
+        return;
       }
-      const react = await (await fetch('/api/interact', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ part: 'dropped', speak: false }),
-      })).json().catch(() => null);
-      if (react?.reply) showSpeech(react.reply, 1.2);
-    });
+
+      if (!dragging) return;
+      const pid = dragPointerId;
+      dragging = false;
+      dragPointerId = null;
+      try { if (pid !== null) canvas.releasePointerCapture(pid); } catch {}
+
+      const rel = computeReleaseVelocity();
+      dragSamples = [];
+      vx = rel.vx;
+      vy = rel.vy;
+      const speed = Math.hypot(vx, vy);
+      const throwMinSpeed = animCfg.grab_drag?.throw_min_speed_px_per_sec ?? 320;
+      const isThrow = speed >= throwMinSpeed;
+
+      pushHitRects(true);
+      if (isThrow) {
+        airborne = true;
+        sliding = false;
+        // Give a gentle lift if flicked almost horizontally while resting right on the taskbar
+        if (capriY <= FLOOR_Y + 4 && vy < 240) vy = Math.max(vy, Math.min(480, Math.abs(vx) * 0.34));
+        rig.startThrow(vx, vy);
+        const react = await (await fetch('/api/interact', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ part: 'thrown', speak: false }),
+        })).json().catch(() => null);
+        if (react?.reply) showSpeech(react.reply, 1.8);
+      } else if (capriY > FLOOR_Y + 6) {
+        airborne = true;
+        sliding = false;
+        const react = await (await fetch('/api/interact', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ part: 'dropped', speak: false }),
+        })).json().catch(() => null);
+        if (react?.reply) showSpeech(react.reply, 1.2);
+      } else {
+        capriY = FLOOR_Y;
+        vx = 0;
+        vy = 0;
+        rig.endGrab();
+        const react = await (await fetch('/api/interact', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ part: 'dropped', speak: false }),
+        })).json().catch(() => null);
+        if (react?.reply) showSpeech(react.reply, 1.2);
+      }
+    }
+
+    addEventListener('pointerup', finishPointerRelease);
+    addEventListener('pointercancel', finishPointerRelease);
 
     // ── Report Live Projected Hit-Zones to macOS Click-Through Overlay ─
     const box3 = new THREE.Box3();
@@ -465,9 +570,11 @@
         if (av) {
           currentMood = av.mood || currentMood;
           currentState = av.behavioral_state || currentState;
-          if (av.animation && av.animation_nonce && av.animation_nonce !== lastAnimNonce && !walkingIn && !dragging) {
+          if (av.animation && av.animation_nonce && av.animation_nonce !== lastAnimNonce && !walkingIn && !dragging && !airborne) {
             lastAnimNonce = av.animation_nonce;
-            if (av.animation !== 'walk_in') rig.setAnimation(av.animation);
+            if (av.animation !== 'walk_in' && av.animation !== 'thrown' && av.animation !== 'landing') {
+              rig.setAnimation(av.animation);
+            }
           }
           if (av.subtitle && !data.envelope && !data.audio && av.behavioral_state === 'listening') {
             showSpeech(av.subtitle, 10);
@@ -504,6 +611,12 @@
     let smoothMouth = 0;
     const walkSpeed = animCfg.entrance?.walk_speed_px_per_sec ?? 260;
     const gravity = animCfg.grab_drag?.gravity_px_per_sec2 ?? 1900;
+    const airDrag = animCfg.grab_drag?.air_drag ?? 0.992;
+    const wallBounce = animCfg.grab_drag?.wall_bounce_restitution ?? 0.62;
+    const ceilingBounce = animCfg.grab_drag?.ceiling_bounce_restitution ?? 0.55;
+    const floorBounce = animCfg.grab_drag?.floor_bounce_restitution ?? 0.42;
+    const floorBounceMinVy = animCfg.grab_drag?.floor_bounce_min_vy ?? 380;
+    const floorSlideFriction = animCfg.grab_drag?.floor_slide_friction ?? 0.86;
 
     renderer.setAnimationLoop(() => {
       const dt = Math.min(clock.getDelta(), 0.05);
@@ -519,15 +632,66 @@
         }
       }
 
-      // 2. Gravity fall back onto the taskbar when dropped after dragging by hands/arms!
-      if (falling) {
+      // 2. Full 2D ballistic throw, wall/ceiling/taskbar bounce, and floor slide physics!
+      const minX = 70;
+      const maxX = Math.max(minX + 1, innerWidth - 70);
+      const maxY = Math.max(FLOOR_Y + 40, innerHeight - capriPixelHeight * 0.72);
+
+      if (airborne) {
         vy -= gravity * dt;
+        vx *= Math.pow(airDrag, dt * 60);
+        capriX += vx * dt;
         capriY += vy * dt;
-        if (capriY <= 8) {
-          capriY = 8;
-          vy = 0;
-          falling = false;
-          rig.endGrab();
+
+        if (capriX < minX) {
+          capriX = minX;
+          vx = Math.abs(vx) * wallBounce;
+          rig.onBounce('wall', vx, vy);
+        } else if (capriX > maxX) {
+          capriX = maxX;
+          vx = -Math.abs(vx) * wallBounce;
+          rig.onBounce('wall', vx, vy);
+        }
+
+        if (capriY > maxY) {
+          capriY = maxY;
+          vy = -Math.abs(vy) * ceilingBounce;
+          vx *= 0.9;
+          rig.onBounce('ceiling', vx, vy);
+        }
+
+        if (capriY <= FLOOR_Y) {
+          capriY = FLOOR_Y;
+          if (Math.abs(vy) >= floorBounceMinVy) {
+            vy = Math.abs(vy) * floorBounce;
+            vx *= 0.82;
+            rig.onBounce('floor', vx, vy);
+          } else {
+            vy = 0;
+            airborne = false;
+            rig.endGrab();
+            if (Math.abs(vx) > 45) {
+              sliding = true;
+            } else {
+              vx = 0;
+            }
+          }
+        } else {
+          rig.setAirVelocity(vx, vy);
+        }
+      } else if (sliding) {
+        vx *= Math.pow(floorSlideFriction, dt * 60);
+        capriX += vx * dt;
+        if (capriX < minX) {
+          capriX = minX;
+          vx = Math.abs(vx) * wallBounce * 0.7;
+        } else if (capriX > maxX) {
+          capriX = maxX;
+          vx = -Math.abs(vx) * wallBounce * 0.7;
+        }
+        if (Math.abs(vx) < 25) {
+          vx = 0;
+          sliding = false;
         }
       }
 

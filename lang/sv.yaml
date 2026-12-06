@@ -151,6 +151,10 @@ reactions:
     - "Snygg landning."
     - "Skön plats~"
     - "Okej, jag stannar här."
+  thrown:
+    - "OJ—HALLÅ! Sluta kasta runt netrunnern!"
+    - "Weee—vänta, MITT HÅR!"
+    - "Okej, det där åker raka vägen in i Mikoshis hämndlogg, {user_name}~"
   poked:
     - "Sluta peta, jag är digital!"
     - "Uttråkad redan, {user_name}?"

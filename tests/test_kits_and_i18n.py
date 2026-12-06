@@ -132,10 +132,16 @@ def test_kit_dev_http_endpoints_and_interactions(tmp_path: Path):
         assert chat["ok"] is True
         assert chat["reply"] == "Echoed nova"
 
-        # Trigger body interaction endpoint (head_click / grabbed / dropped)
+        # Trigger body interaction endpoint (head_click / grabbed / thrown / dropped)
         inter = requests.post(f"{base}/api/interact", json={"part": "grabbed", "speak": False}, timeout=5).json()
         assert inter["ok"] is True
         assert inter["animation"] == "grabbed_hand"
+
+        thrown = requests.post(f"{base}/api/interact", json={"part": "thrown", "speak": False}, timeout=5).json()
+        assert thrown["ok"] is True
+        assert thrown["animation"] == "thrown"
+        assert thrown["mood"] == "surprised"
+        assert thrown["reply"]
     finally:
         viewer.stop()
         comp.store.close()
