@@ -375,6 +375,7 @@ def _install_windows_clickthrough(
         from ctypes import wintypes
 
         user32 = ctypes.windll.user32
+        dwmapi = ctypes.windll.dwmapi
         GWL_EXSTYLE = -20
         WS_EX_TRANSPARENT = 0x00000020
         WS_EX_TOOLWINDOW = 0x00000080
@@ -388,11 +389,20 @@ def _install_windows_clickthrough(
         SW_HIDE = 0
         SW_SHOWNOACTIVATE = 4
         VK_LBUTTON = 0x01
+        # Windows 11 DWM attributes: disable pywebview's Mica gray backdrop, rounded corners, and border
+        DWMWA_WINDOW_CORNER_PREFERENCE = 33
+        DWMWCP_DONOTROUND = 1
+        DWMWA_BORDER_COLOR = 34
+        DWMWA_COLOR_NONE = 0xFFFFFFFE
+        DWMWA_SYSTEMBACKDROP_TYPE = 38
+        DWMSBT_NONE = 1
         # Unused chroma key #010203 (BGR = 0x00030201) — never appears in Capri's #07060d black body!
         KEY_COLOR_BGR = 0x00030201
 
-        # Set BackColor + TopMost only (neither recreates the WinForms handle);
-        # chroma transparency and taskbar hiding are handled directly via Win32 below.
+        # Synchronously apply Form + WebView2 BackColor and TransparencyKey on the WinForms UI thread
+        # AFTER WebView2 has finished loading (does not recreate the HWND; punches out #010203 cleanly).
+        # Never set ShowInTaskbar here (that destroys/recreates the HWND and aborts WebView2);
+        # WS_EX_TOOLWINDOW below hides the taskbar button without recreating the handle.
         if native is not None:
             try:
                 import System
@@ -402,28 +412,48 @@ def _install_windows_clickthrough(
                     try:
                         key_color = Color.FromArgb(255, 1, 2, 3)
                         native.BackColor = key_color
+                        wv_ctrl = getattr(native, "webview", None)
+                        if wv_ctrl is not None:
+                            wv_ctrl.BackColor = key_color
+                        native.TransparencyKey = key_color
                         native.TopMost = True
-                    except Exception:
-                        pass
+                        native.Invalidate(True)
+                        native.Update()
+                    except Exception as exc:
+                        print(f"[overlay] Windows WinForms transparency apply warning: {exc}", flush=True)
 
                 if getattr(native, "InvokeRequired", False):
-                    native.BeginInvoke(System.Action(_apply_winforms))
+                    native.Invoke(System.Action(_apply_winforms))
                 else:
                     _apply_winforms()
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[overlay] Windows UI-thread invoke warning: {exc}", flush=True)
 
         # Refresh HWND in case WinForms updated it before WebView2 settled
         refreshed_hwnd, _ = _resolve_windows_hwnd(window, title)
         if refreshed_hwnd:
             hwnd = refreshed_hwnd
 
+        # Strip Windows 11 Mica backdrop / rounded corners / 1px border applied by pywebview 6
+        try:
+            dwmapi.DwmSetWindowAttribute(
+                hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ctypes.byref(ctypes.c_int(DWMSBT_NONE)), 4
+            )
+            dwmapi.DwmSetWindowAttribute(
+                hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ctypes.byref(ctypes.c_int(DWMWCP_DONOTROUND)), 4
+            )
+            dwmapi.DwmSetWindowAttribute(
+                hwnd, DWMWA_BORDER_COLOR, ctypes.byref(ctypes.c_uint(DWMWA_COLOR_NONE)), 4
+            )
+        except Exception:
+            pass
+
         # Apply Win32 layered + click-through + toolwindow (hides taskbar button) + topmost without recreating HWND
         cur_style = int(user32.GetWindowLongW(hwnd, GWL_EXSTYLE))
         base_style = cur_style | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
         user32.ShowWindow(hwnd, SW_HIDE)
         user32.SetWindowLongW(hwnd, GWL_EXSTYLE, base_style | WS_EX_TRANSPARENT)
-        user32.SetLayeredWindowAttributes(hwnd, KEY_COLOR_BGR, 255, LWA_COLORKEY)
+        user32.SetLayeredWindowAttributes(hwnd, KEY_COLOR_BGR, 0, LWA_COLORKEY)
         user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
         user32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
 
