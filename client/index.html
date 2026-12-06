@@ -30,6 +30,7 @@
       background: radial-gradient(circle at 50% 45%, #23061d 0%, #0b0714 75%);
     }
     #stage-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+    #fx-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; z-index: 25; }
 
     /* Spoken text ONLY — follows Capri's head, auto-fades cleanly after she finishes speaking! */
     #speech-bubble {
@@ -211,6 +212,7 @@
 </head>
 <body>
   <canvas id="stage-canvas"></canvas>
+  <canvas id="fx-canvas"></canvas>
   <div id="speech-bubble" title="Click to dismiss"></div>
 
   <div id="quick-chat">
@@ -255,6 +257,15 @@
     // ── Full-Screen Transparent Orthographic 3D Stage ─────────
     // Orthographic camera maps 1:1 cleanly to screen pixels while keeping true 3D depth/rotation/parallax!
     const canvas = document.getElementById('stage-canvas');
+    const fxCanvas = document.getElementById('fx-canvas');
+    const fxCtx = fxCanvas.getContext('2d');
+    function resizeFxCanvas() {
+      const dpr = Math.min(devicePixelRatio || 1, 2);
+      fxCanvas.width = Math.max(1, Math.floor(innerWidth * dpr));
+      fxCanvas.height = Math.max(1, Math.floor(innerHeight * dpr));
+      fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    resizeFxCanvas();
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: Boolean(showcase) });
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.setSize(innerWidth, innerHeight);
@@ -324,6 +335,7 @@
     }
 
     addEventListener('resize', () => {
+      resizeFxCanvas();
       camera.right = innerWidth;
       camera.top = innerHeight;
       camera.updateProjectionMatrix();
@@ -486,9 +498,230 @@
       }
     });
 
-    // ── Lightning Teleport & Optional Desktop Roaming ─────────
-    let teleportState = null; // { phase: 'out'|'in', t, dur, destX }
+    // ── Pure Capri-Red Lightning Teleport VFX & Optional Desktop Roaming ───
+    // Strictly Capri crimson-red palette (#ff0d3a / #ff2a55 / #b80024 + white-hot core #fff0f3) — zero green/purple!
+    let teleportState = null; // { phase: 'out'|'arc'|'in', t, durOut, durArc, durIn, originX, originY, destX, destY, notifyReaction }
+    let redSparks = [];
+    let redRings = [];
+    let fxActive = false;
     let nextRoamAt = 0;
+
+    function buildJaggedBolt(x1, y1, x2, y2, jag = 36, depth = 4) {
+      let pts = [{ x: x1, y: y1 }, { x: x2, y: y2 }];
+      let spread = jag;
+      for (let d = 0; d < depth; d++) {
+        const next = [pts[0]];
+        for (let i = 0; i < pts.length - 1; i++) {
+          const a = pts[i], b = pts[i + 1];
+          const dx = b.x - a.x, dy = b.y - a.y;
+          const len = Math.hypot(dx, dy) || 1;
+          const nx = -dy / len, ny = dx / len;
+          const off = (Math.random() - 0.5) * 2 * spread;
+          next.push({ x: (a.x + b.x) * 0.5 + nx * off, y: (a.y + b.y) * 0.5 + ny * off });
+          next.push(b);
+        }
+        pts = next;
+        spread *= 0.56;
+      }
+      return pts;
+    }
+
+    function drawCapriRedBolt(pts, alpha = 1, width = 4.2) {
+      if (!pts || pts.length < 2 || alpha <= 0.01) return;
+      const strokePath = () => {
+        fxCtx.beginPath();
+        fxCtx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) fxCtx.lineTo(pts[i].x, pts[i].y);
+        fxCtx.stroke();
+      };
+      fxCtx.save();
+      fxCtx.lineCap = 'round';
+      fxCtx.lineJoin = 'miter';
+      // 1. Wide deep Capri-red plasma halo
+      fxCtx.globalAlpha = alpha * 0.42;
+      fxCtx.strokeStyle = '#c80028';
+      fxCtx.shadowColor = '#ff0d3a';
+      fxCtx.shadowBlur = 24;
+      fxCtx.lineWidth = width * 4.4;
+      strokePath();
+      // 2. Electric Capri-red body
+      fxCtx.globalAlpha = alpha * 0.92;
+      fxCtx.strokeStyle = '#ff0d3a';
+      fxCtx.shadowColor = '#ff1f4b';
+      fxCtx.shadowBlur = 14;
+      fxCtx.lineWidth = width * 1.9;
+      strokePath();
+      // 3. White-hot crimson inner filament
+      fxCtx.globalAlpha = alpha;
+      fxCtx.strokeStyle = '#fff0f3';
+      fxCtx.shadowColor = '#ff3b5c';
+      fxCtx.shadowBlur = 6;
+      fxCtx.lineWidth = Math.max(1.2, width * 0.65);
+      strokePath();
+      fxCtx.restore();
+    }
+
+    function drawRedEnergyPillar(x, bottomY, height, alpha) {
+      if (alpha <= 0.01) return;
+      const topY = bottomY - height;
+      const grad = fxCtx.createLinearGradient(x, bottomY, x, topY);
+      grad.addColorStop(0, `rgba(255, 13, 58, ${0.75 * alpha})`);
+      grad.addColorStop(0.55, `rgba(255, 30, 74, ${0.42 * alpha})`);
+      grad.addColorStop(1, 'rgba(200, 0, 40, 0)');
+      fxCtx.save();
+      fxCtx.fillStyle = grad;
+      fxCtx.fillRect(x - 28, topY, 56, height);
+      const coreGrad = fxCtx.createLinearGradient(x, bottomY, x, topY);
+      coreGrad.addColorStop(0, `rgba(255, 240, 244, ${0.85 * alpha})`);
+      coreGrad.addColorStop(1, 'rgba(255, 13, 58, 0)');
+      fxCtx.fillStyle = coreGrad;
+      fxCtx.fillRect(x - 5, topY, 10, height * 0.92);
+      fxCtx.restore();
+    }
+
+    function spawnRedSparks(x, y, count = 18, speedScale = 1.0) {
+      for (let i = 0; i < count; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = (140 + Math.random() * 440) * speedScale;
+        redSparks.push({
+          x: x + (Math.random() - 0.5) * 34,
+          y: y + (Math.random() - 0.5) * 70,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 90,
+          life: 0,
+          maxLife: 0.22 + Math.random() * 0.28,
+          len: 8 + Math.random() * 18,
+          width: 1.5 + Math.random() * 2.2,
+        });
+      }
+      fxActive = true;
+    }
+
+    function spawnRedRing(x, y, maxR = 92) {
+      redRings.push({ x, y, life: 0, maxLife: 0.30, maxR });
+      fxActive = true;
+    }
+
+    function renderRedTeleportFx(dt) {
+      if (!fxActive && !teleportState && redSparks.length === 0 && redRings.length === 0) return;
+      fxCtx.clearRect(0, 0, innerWidth, innerHeight);
+
+      // Update & draw expanding Capri-red shockwave rings
+      for (let i = redRings.length - 1; i >= 0; i--) {
+        const ring = redRings[i];
+        ring.life += dt;
+        const p = ring.life / ring.maxLife;
+        if (p >= 1) { redRings.splice(i, 1); continue; }
+        const r = 14 + ring.maxR * (1 - Math.pow(1 - p, 3));
+        fxCtx.save();
+        fxCtx.globalAlpha = (1 - p) * 0.85;
+        fxCtx.strokeStyle = '#ff0d3a';
+        fxCtx.shadowColor = '#ff0d3a';
+        fxCtx.shadowBlur = 16;
+        fxCtx.lineWidth = Math.max(1.2, 4.5 * (1 - p));
+        fxCtx.beginPath();
+        fxCtx.ellipse(ring.x, ring.y, r, r * 0.32, 0, 0, Math.PI * 2);
+        fxCtx.stroke();
+        fxCtx.restore();
+      }
+
+      // Draw active teleport lightning phases
+      if (teleportState) {
+        const ts = teleportState;
+        const ox = ts.originX;
+        const oy = innerHeight - (ts.originY + capriPixelHeight * 0.50);
+        const obot = innerHeight - ts.originY;
+        const dx = ts.destX;
+        const dy = innerHeight - (ts.destY + capriPixelHeight * 0.50);
+        const dbot = innerHeight - ts.destY;
+
+        if (ts.phase === 'out') {
+          const p = Math.min(1, ts.t / ts.durOut);
+          drawRedEnergyPillar(ox, obot, capriPixelHeight * (1.2 + p * 0.7), 0.9 * (1 - p * 0.25));
+          // Vertical crimson strike onto departure spot + local crackling arcs
+          const strike = buildJaggedBolt(ox + (Math.random() - 0.5) * 32, Math.max(0, oy - capriPixelHeight * 1.45), ox, obot, 34, 4);
+          drawCapriRedBolt(strike, 1.0, 4.2);
+          for (let k = 0; k < 3; k++) {
+            const a1 = Math.random() * Math.PI * 2;
+            const rad = 36 + Math.random() * 72;
+            const arc = buildJaggedBolt(ox, oy + (Math.random() - 0.5) * 60, ox + Math.cos(a1) * rad, oy + Math.sin(a1) * rad, 18, 3);
+            drawCapriRedBolt(arc, 0.85, 2.2);
+          }
+        } else if (ts.phase === 'arc') {
+          const p = Math.min(1, ts.t / ts.durArc);
+          const headX = ox + (dx - ox) * Math.min(1, p * 1.15);
+          const headY = oy + (dy - oy) * Math.min(1, p * 1.15) - Math.sin(p * Math.PI) * 54;
+          const tailT = Math.max(0, p - 0.55) / 0.45;
+          const tailX = ox + (dx - ox) * tailT * 0.65;
+          const tailY = oy + (dy - oy) * tailT * 0.65;
+
+          // Primary jagged Capri-red lightning bolt dashing across the screen!
+          const mainBolt = buildJaggedBolt(tailX, tailY, headX, headY, 44, 5);
+          drawCapriRedBolt(mainBolt, 1.0, 4.8);
+          // Secondary parallel crackling crimson filament
+          const echoBolt = buildJaggedBolt(tailX, tailY + (Math.random() - 0.5) * 24, headX, headY + (Math.random() - 0.5) * 24, 56, 4);
+          drawCapriRedBolt(echoBolt, 0.72, 2.4);
+          // 2 forked side branches peeling off the main bolt
+          for (let b = 0; b < 2; b++) {
+            const idx = Math.floor(mainBolt.length * (0.28 + b * 0.34));
+            const rootPt = mainBolt[Math.min(mainBolt.length - 1, idx)];
+            const branch = buildJaggedBolt(
+              rootPt.x, rootPt.y,
+              rootPt.x + (Math.random() - 0.5) * 160,
+              rootPt.y + (Math.random() - 0.5) * 130,
+              22, 3
+            );
+            drawCapriRedBolt(branch, 0.75, 1.8);
+          }
+          if (Math.random() < 0.75) spawnRedSparks(headX, headY, 3, 0.7);
+        } else if (ts.phase === 'in') {
+          const p = Math.min(1, ts.t / ts.durIn);
+          const fade = 1 - p;
+          drawRedEnergyPillar(dx, dbot, capriPixelHeight * (1.7 - p * 0.5), fade * 0.95);
+          if (fade > 0.15) {
+            const arrivalBolt = buildJaggedBolt(dx + (Math.random() - 0.5) * 28, Math.max(0, dy - capriPixelHeight * 1.65), dx, dbot, 32, 4);
+            drawCapriRedBolt(arrivalBolt, fade, 4.4 * fade + 1.0);
+            for (let k = 0; k < 2; k++) {
+              const ang = Math.random() * Math.PI * 2;
+              const rad = 32 + Math.random() * 82;
+              const staticArc = buildJaggedBolt(dx, dy + (Math.random() - 0.5) * 70, dx + Math.cos(ang) * rad, dy + Math.sin(ang) * rad, 18, 3);
+              drawCapriRedBolt(staticArc, fade * 0.85, 2.0);
+            }
+          }
+        }
+      }
+
+      // Update & draw flying Capri-red electric spark streaks
+      for (let i = redSparks.length - 1; i >= 0; i--) {
+        const sp = redSparks[i];
+        sp.life += dt;
+        const p = sp.life / sp.maxLife;
+        if (p >= 1) { redSparks.splice(i, 1); continue; }
+        sp.vy += 620 * dt;
+        sp.x += sp.vx * dt;
+        sp.y += sp.vy * dt;
+        const spd = Math.hypot(sp.vx, sp.vy) || 1;
+        const tx = sp.x - (sp.vx / spd) * sp.len;
+        const ty = sp.y - (sp.vy / spd) * sp.len;
+        fxCtx.save();
+        fxCtx.globalAlpha = (1 - p);
+        fxCtx.strokeStyle = p < 0.35 ? '#fff0f3' : '#ff0d3a';
+        fxCtx.shadowColor = '#ff0d3a';
+        fxCtx.shadowBlur = 10;
+        fxCtx.lineWidth = sp.width * (1 - p * 0.5);
+        fxCtx.lineCap = 'round';
+        fxCtx.beginPath();
+        fxCtx.moveTo(tx, ty);
+        fxCtx.lineTo(sp.x, sp.y);
+        fxCtx.stroke();
+        fxCtx.restore();
+      }
+
+      if (!teleportState && redSparks.length === 0 && redRings.length === 0) {
+        fxCtx.clearRect(0, 0, innerWidth, innerHeight);
+        fxActive = false;
+      }
+    }
 
     function scheduleNextRoam() {
       const rcfg = appState?.animations?.roaming || animCfg.roaming || {};
@@ -504,15 +737,15 @@
     }
 
     function triggerLightningTeleport(destXOverride = null, notifyReaction = true) {
-      if (showcase || dragging || airborne) return;
+      if (showcase || dragging || airborne || teleportState) return;
       const rcfg = appState?.animations?.roaming || animCfg.roaming || {};
-      const dur = Math.max(0.16, Math.min(0.8, Number(rcfg.teleport_duration_sec ?? 0.34)));
+      const dur = Math.max(0.22, Math.min(1.0, Number(rcfg.teleport_duration_sec ?? 0.42)));
       const minX = 95, maxX = Math.max(minX + 40, innerWidth - 95);
       let destX = destXOverride;
       if (destX === null || destX === undefined) {
         for (let i = 0; i < 6; i++) {
           const cand = minX + Math.random() * (maxX - minX);
-          if (Math.abs(cand - capriX) >= Math.min(260, (maxX - minX) * 0.45)) {
+          if (Math.abs(cand - capriX) >= Math.min(300, (maxX - minX) * 0.45)) {
             destX = cand;
             break;
           }
@@ -522,8 +755,22 @@
       walkingIn = false;
       sliding = false;
       vx = 0; vy = 0;
-      teleportState = { phase: 'out', t: 0, dur: dur * 0.5, destX: Math.max(minX, Math.min(maxX, destX)), notifyReaction };
-      rig.triggerTeleportFlash(dur + 0.14);
+      const clampedDestX = Math.max(minX, Math.min(maxX, destX));
+      teleportState = {
+        phase: 'out',
+        t: 0,
+        durOut: dur * 0.28,
+        durArc: dur * 0.34,
+        durIn: dur * 0.38,
+        originX: capriX,
+        originY: capriY,
+        destX: clampedDestX,
+        destY: FLOOR_Y,
+        notifyReaction,
+      };
+      fxActive = true;
+      spawnRedSparks(capriX, innerHeight - (capriY + capriPixelHeight * 0.45), 18, 1.0);
+      spawnRedRing(capriX, innerHeight - capriY, 85);
       scheduleNextRoam();
     }
 
@@ -534,10 +781,15 @@
       airborne = false;
       sliding = false;
       teleportState = null;
+      redSparks = [];
+      redRings = [];
+      fxCtx.clearRect(0, 0, innerWidth, innerHeight);
+      fxActive = false;
       vx = 0; vy = 0;
       applyZoom(1.0);
       capriX = innerWidth * targetRatio;
       capriY = FLOOR_Y;
+      rig.root.visible = true;
       rig.setAnimation('idle_sit');
       rig.root.scale.setScalar(pxPerUnit);
       pushHitRects(true);
@@ -1071,19 +1323,31 @@
         }
       }
 
-      // 2b. Lightning Teleport dissolve & re-materialize
+      // 2b. Pure Capri-Red Lightning Teleport (departure zap -> cross-screen red arc -> arrival strike)
       if (teleportState) {
         teleportState.t += dt;
-        const p = Math.min(1, teleportState.t / teleportState.dur);
         if (teleportState.phase === 'out') {
-          const sScale = Math.max(0.05, 1 - p);
-          rig.root.scale.set(pxPerUnit * sScale, pxPerUnit * (1 + p * 0.45), pxPerUnit * sScale);
+          const p = Math.min(1, teleportState.t / teleportState.durOut);
+          const sScale = Math.max(0.04, 1 - p * p);
+          rig.root.visible = true;
+          rig.root.scale.set(pxPerUnit * sScale, pxPerUnit * (1 + p * 0.65), pxPerUnit * sScale);
+          if (p >= 1) {
+            rig.root.visible = false;
+            teleportState.phase = 'arc';
+            teleportState.t = 0;
+          }
+        } else if (teleportState.phase === 'arc') {
+          const p = Math.min(1, teleportState.t / teleportState.durArc);
+          rig.root.visible = false;
           if (p >= 1) {
             capriX = teleportState.destX;
-            capriY = FLOOR_Y;
+            capriY = teleportState.destY;
+            rig.root.visible = true;
+            rig.setAnimation('happy_hop');
             teleportState.phase = 'in';
             teleportState.t = 0;
-            rig.setAnimation('happy_hop');
+            spawnRedSparks(capriX, innerHeight - (capriY + capriPixelHeight * 0.45), 24, 1.15);
+            spawnRedRing(capriX, innerHeight - capriY, 108);
             if (teleportState.notifyReaction) {
               fetch('/api/interact', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1094,8 +1358,11 @@
             }
           }
         } else {
-          const sScale = Math.min(1, 0.15 + p * 0.85);
-          rig.root.scale.set(pxPerUnit * sScale, pxPerUnit * (1 + (1 - p) * 0.35), pxPerUnit * sScale);
+          const p = Math.min(1, teleportState.t / teleportState.durIn);
+          const ease = 1 - Math.pow(1 - p, 3);
+          const sScale = Math.min(1, 0.12 + ease * 0.88);
+          rig.root.visible = true;
+          rig.root.scale.set(pxPerUnit * sScale, pxPerUnit * (1 + (1 - ease) * 0.55), pxPerUnit * sScale);
           if (p >= 1) {
             rig.root.scale.setScalar(pxPerUnit);
             teleportState = null;
@@ -1160,6 +1427,7 @@
       });
 
       renderer.render(scene, camera);
+      renderRedTeleportFx(dt);
       if (!showcase) pushHitRects();
     });
   </script>

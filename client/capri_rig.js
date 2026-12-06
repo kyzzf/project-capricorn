@@ -1239,11 +1239,10 @@ export function createCapriRig(appearance = {}, animConfig = {}) {
     });
 
     if (teleportBurstRem > 0) teleportBurstRem = Math.max(0, teleportBurstRem - dt);
-    hackBurstGroup.visible = (currentAnim === 't3_hack' || state === 'dispatching' || teleportBurstRem > 0);
+    hackBurstGroup.visible = (currentAnim === 't3_hack' || state === 'dispatching');
     if (hackBurstGroup.visible) {
-      const boost = teleportBurstRem > 0 ? 1.38 : 1.0;
-      hackBurstGroup.rotation.z = Math.sin(elapsed * (teleportBurstRem > 0 ? 42 : 22)) * (teleportBurstRem > 0 ? 0.55 : 0.16);
-      hackBurstGroup.scale.setScalar((0.92 + Math.sin(elapsed * 28) * 0.14) * boost);
+      hackBurstGroup.rotation.z = Math.sin(elapsed * 22) * 0.16;
+      hackBurstGroup.scale.setScalar(0.92 + Math.sin(elapsed * 28) * 0.14);
     }
   }
 
