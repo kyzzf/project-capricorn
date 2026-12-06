@@ -70,6 +70,37 @@ def test_claude_cli_uses_haiku_and_zero_tools():
             assert "\n" not in win_cmd[sys_idx + 1]
 
 
+def test_claude_cli_falls_back_to_gemini_4_hydrogen_via_agy():
+    cfg = load_config()
+    cfg["llm_provider"] = "claude_cli"
+    cfg["model"] = "haiku"
+    assert cfg["llm_fallback_provider"] == "agy_cli"
+    assert cfg["llm_fallback_model"] == "gemini-4-hydrogen-low"
+
+    fail_claude = subprocess.CompletedProcess(args=["claude"], returncode=1, stdout="", stderr="rate limited")
+    ok_agy = subprocess.CompletedProcess(
+        args=["agy"],
+        returncode=0,
+        stdout="[mood:mischievous] Haiku bailed, so Hydrogen stepped in, Maxi.",
+        stderr="",
+    )
+
+    with patch("capri.llm.find_claude_binary", return_value="/usr/local/bin/claude"):
+        with patch("capri.llm.find_agy_binary", return_value=r"C:\Users\Maxi\AppData\Local\agy\bin\agy.exe"):
+            with patch("subprocess.run", side_effect=[fail_claude, ok_agy]) as run_mock:
+                res = llm.generate_reply(user_text="status check", cfg=cfg, history=[])
+                assert res["fallback"] is False
+                assert res["provider"] == "agy_cli"
+                assert res["model"] == "gemini-4-hydrogen-low"
+                assert res["fallback_from"] == "claude_cli"
+                assert res["mood"] == "mischievous"
+                assert "Hydrogen stepped in" in res["text"]
+                agy_cmd = run_mock.call_args_list[1][0][0]
+                assert "--model" in agy_cmd and "gemini-4-hydrogen-low" in agy_cmd
+                assert "--disable-slash-commands" in agy_cmd
+                assert "--settings" in agy_cmd and "-p" in agy_cmd
+
+
 def test_llm_graceful_local_fallback():
     cfg = load_config()
     cfg["language"] = "en"

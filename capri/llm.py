@@ -1,6 +1,7 @@
-"""CAPRI's Brain — Claude Haiku CLI (sandboxed --tools ""), Ollama, OpenAI-compat, T3 thread, or data-driven i18n fallback."""
+"""CAPRI's Brain — Claude Haiku CLI (sandboxed --tools ""), Gemini 4 Hydrogen (agy CLI), Ollama, OpenAI-compat, T3 thread, or data-driven i18n fallback."""
 from __future__ import annotations
 
+import json
 import os
 import platform
 import re
@@ -96,6 +97,30 @@ def find_claude_binary(cfg: dict[str, Any]) -> str | None:
     return None
 
 
+def find_agy_binary(cfg: dict[str, Any]) -> str | None:
+    name = str(cfg.get("agy_cli", {}).get("binary", "agy"))
+    found = shutil.which(name)
+    if found:
+        return found
+    candidates: list[Path] = [
+        Path.home() / ".local" / "bin" / "agy",
+        Path.home() / ".local" / "bin" / "agy.exe",
+        Path("/usr/local/bin/agy"),
+        Path("/opt/homebrew/bin/agy"),
+    ]
+    if platform.system() == "Windows":
+        local_appdata = os.environ.get("LOCALAPPDATA")
+        if local_appdata:
+            candidates.extend([
+                Path(local_appdata) / "agy" / "bin" / "agy.exe",
+                Path(local_appdata) / "Microsoft" / "WinGet" / "Links" / "agy.exe",
+            ])
+    for candidate in candidates:
+        if candidate.exists() and (platform.system() == "Windows" or os.access(candidate, os.X_OK)):
+            return str(candidate)
+    return None
+
+
 def list_ollama_models(base_url: str, timeout: float = 3.0) -> list[str]:
     try:
         resp = requests.get(f"{base_url.rstrip('/')}/api/tags", timeout=timeout)
@@ -112,9 +137,34 @@ def check(cfg: dict[str, Any]) -> dict[str, Any]:
 
     if provider == "claude_cli":
         binary = find_claude_binary(cfg)
+        fb_prov = str(cfg.get("llm_fallback_provider", "")).lower()
+        fb_model = str(cfg.get("llm_fallback_model", "gemini-4-hydrogen-low"))
+        agy_bin = find_agy_binary(cfg) if fb_prov == "agy_cli" else None
         if not binary:
+            if agy_bin:
+                return {
+                    "ok": True,
+                    "provider": "agy_cli",
+                    "model": fb_model,
+                    "binary": agy_bin,
+                    "detail": f"Claude CLI missing; fallback ready via agy CLI ({fb_model} at {agy_bin})",
+                }
             return {"ok": False, "provider": "claude_cli", "model": model, "detail": "Claude CLI (`claude`) not found."}
-        return {"ok": True, "provider": "claude_cli", "model": model, "binary": binary, "detail": f"Claude CLI ready ({model}, --tools \"\" at {binary})"}
+        fb_note = f"; fallback: agy/{fb_model}" if agy_bin else ""
+        return {
+            "ok": True,
+            "provider": "claude_cli",
+            "model": model,
+            "binary": binary,
+            "detail": f"Claude CLI ready ({model}, --tools \"\" at {binary}{fb_note})",
+        }
+
+    if provider == "agy_cli":
+        agy_bin = find_agy_binary(cfg)
+        agy_model = model if model and model != "haiku" else str(cfg.get("agy_cli", {}).get("model", "gemini-4-hydrogen-low"))
+        if not agy_bin:
+            return {"ok": False, "provider": "agy_cli", "model": agy_model, "detail": "Antigravity CLI (`agy`) not found."}
+        return {"ok": True, "provider": "agy_cli", "model": agy_model, "binary": agy_bin, "detail": f"Antigravity CLI ready ({agy_model} at {agy_bin})"}
 
     if provider == "deterministic":
         return {"ok": True, "provider": "deterministic", "model": "soulkiller-local", "detail": "Offline deterministic brain."}
@@ -196,8 +246,31 @@ def generate_reply(
         try:
             raw = _call_claude_cli(system_prompt, recent_history, user_text, model, cfg)
             return _unpack(raw, "claude_cli", model)
+        except Exception as claude_exc:
+            fb_prov = str(cfg.get("llm_fallback_provider", "")).lower()
+            fb_model = str(cfg.get("llm_fallback_model", cfg.get("agy_cli", {}).get("model", "gemini-4-hydrogen-low")))
+            if fb_prov == "agy_cli":
+                try:
+                    raw = _call_agy_cli(system_prompt, recent_history, user_text, fb_model, cfg)
+                    res = _unpack(raw, "agy_cli", fb_model)
+                    res["fallback_from"] = "claude_cli"
+                    return res
+                except Exception as agy_exc:
+                    return _deterministic_fallback(
+                        user_text,
+                        cfg,
+                        i18n,
+                        reason=f"Claude CLI unavailable ({claude_exc}); agy fallback unavailable ({agy_exc})",
+                    )
+            return _deterministic_fallback(user_text, cfg, i18n, reason=f"Claude CLI unavailable ({claude_exc})")
+
+    if provider == "agy_cli":
+        agy_model = model if model and model != "haiku" else str(cfg.get("agy_cli", {}).get("model", "gemini-4-hydrogen-low"))
+        try:
+            raw = _call_agy_cli(system_prompt, recent_history, user_text, agy_model, cfg)
+            return _unpack(raw, "agy_cli", agy_model)
         except Exception as exc:
-            return _deterministic_fallback(user_text, cfg, i18n, reason=f"Claude CLI unavailable ({exc})")
+            return _deterministic_fallback(user_text, cfg, i18n, reason=f"Antigravity CLI unavailable ({exc})")
 
     if provider == "ollama":
         try:
@@ -274,6 +347,62 @@ def _call_claude_cli(
     out = (proc.stdout or "").strip()
     if not out:
         raise RuntimeError("Claude CLI returned empty output")
+    return out
+
+
+def _call_agy_cli(
+    system_prompt: str,
+    history: list[dict[str, str]],
+    user_text: str,
+    model: str,
+    cfg: dict[str, Any],
+) -> str:
+    binary = find_agy_binary(cfg)
+    if not binary:
+        raise RuntimeError("`agy` CLI binary not found")
+    acfg = cfg.get("agy_cli", {})
+    timeout = int(acfg.get("timeout", 45))
+
+    parts: list[str] = []
+    if system_prompt:
+        parts.append(f"System instructions (follow strictly; do not run tools or shell commands):\n{system_prompt}")
+    if history:
+        hist_lines = ["Recent conversation:"]
+        for msg in history[-10:]:
+            speaker = cfg.get("user_name", "User") if msg["role"] == "user" else cfg.get("name", "Capri")
+            hist_lines.append(f"{speaker}: {msg['content']}")
+        parts.append("\n".join(hist_lines))
+    parts.append(f"{cfg.get('user_name', 'User')}: {user_text}")
+    full_prompt = "\n\n".join(parts)
+
+    cmd = [
+        binary,
+        "--model",
+        model,
+        "--disable-slash-commands",
+        "--output-format",
+        "text",
+    ]
+    if acfg.get("disable_tools", True):
+        cmd.extend(["--settings", json.dumps({"toolPermission": "strict"})])
+    cmd.extend(["-p", full_prompt])
+
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        cwd=tempfile.gettempdir(),
+        check=False,
+        **_hidden_subprocess_kwargs(),
+    )
+    if proc.returncode != 0:
+        raise RuntimeError((proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()[:220])
+    out = (proc.stdout or "").strip()
+    if not out:
+        raise RuntimeError("Antigravity CLI returned empty output")
     return out
 
 

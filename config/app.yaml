@@ -14,15 +14,22 @@ paths:
   config_dir: config
   character_files_dir: character_files
 
-# ── Brain (Claude Haiku via terminal CLI default — strictly T3-Code-only) ─
+# ── Brain (Claude Haiku via terminal CLI default — falls back to Gemini 4 Hydrogen via agy CLI) ─
 brain:
-  provider: claude_cli     # claude_cli | ollama | openai_compat | t3 | deterministic
+  provider: claude_cli     # claude_cli | agy_cli | ollama | openai_compat | t3 | deterministic
   model: haiku
+  fallback_provider: agy_cli
+  fallback_model: gemini-4-hydrogen-low
   history_limit: 20
   claude_cli:
     binary: claude
     timeout: 45
     disable_tools: true    # Passes --tools "" so base chat can NEVER perform real local actions
+  agy_cli:
+    binary: agy
+    model: gemini-4-hydrogen-low
+    timeout: 45
+    disable_tools: true    # Passes --settings '{"toolPermission":"strict"}' + --disable-slash-commands
   ollama:
     url: http://127.0.0.1:11434
     timeout: 90
