@@ -80,6 +80,10 @@ def collect_prewarm_lines(cfg: dict[str, Any], i18n: LanguagePack | None = None)
     if isinstance(fast, dict):
         for v in fast.values():
             _add(v)
+    reactions = strings.get("reactions") or {}
+    if isinstance(reactions, dict):
+        for v in reactions.values():
+            _add(v)
     return lines
 
 

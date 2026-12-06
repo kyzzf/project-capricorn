@@ -300,7 +300,7 @@ class CapriCompanion:
         line = self.i18n.t(key, user_name=user)
         self.trigger_animation(anim, mood=mood, subtitle=line)
         if speak:
-            self.speak_line(line, mood=mood, animation=anim)
+            self.enqueue_speech_async(line, mood=mood, animation=anim)
         return {"ok": True, "part": part, "reply": line, "mood": mood, "animation": anim}
 
     def handle_input(

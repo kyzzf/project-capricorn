@@ -221,3 +221,8 @@ fast_replies:
     - "Hehe, sa ju att jag är bra sällskap~"
   who_are_you:
     - "Jag är Capri—din favoritkonstrukt på aktivitetsfältet."
+  test:
+    - "Klart och tydligt, {user_name}~ Röst, hjärna och aktivitetsfältet är redo."
+    - "Test godkänt~ Capri är vaken och redo för kaos."
+  t3_capability:
+    - "Japp~ Jag kan styra T3 Code åt dig, starta nya kodtrådar, kolla aktiva körningar och skicka följdmeddelanden när du vill."

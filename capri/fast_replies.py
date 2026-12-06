@@ -87,6 +87,28 @@ _FAST_RULES: list[tuple[str, str, str, re.Pattern[str]]] = [
         "mischievous_grin",
         re.compile(r"^(?:who\s+are\s+(?:you|u)|what\s+are\s+(?:you|u)|vem\s+[aä]r\s+du|vad\s+[aä]r\s+du)$", re.I),
     ),
+    (
+        "test",
+        "happy",
+        "wave",
+        re.compile(
+            r"^(?:(?:hey+|hi+)\s+)?(?:capri\s+)?"
+            r"(?:test(?:ing)?(?:\s+test|\s+1\s*2(?:\s*3)?)?|mic\s+test|voice\s+test|sound\s+check|ping|testa(?:r)?)"
+            r"(?:\s+capri)?$",
+            re.I,
+        ),
+    ),
+    (
+        "t3_capability",
+        "mischievous",
+        "t3_hack",
+        re.compile(
+            r"^(?:(?:hey+|hi+)\s+)?(?:capri\s+)?"
+            r"(?:(?:can|do)\s+(?:you|u)\s+(?:control|use|run|prompt|drive|talk\s+to|work\s+with)\s+t3(?:\s+code)?(?:\s+for\s+me)?|"
+            r"kan\s+du\s+(?:styra|anv[aä]nda|k[oö]ra)\s+t3(?:\s+code)?)$",
+            re.I,
+        ),
+    ),
 ]
 
 
@@ -110,7 +132,7 @@ def match_fast_reply(
     if not enabled:
         return None
     norm = _normalize_basic(raw_text)
-    if not norm or norm.startswith("/") or len(norm) > 42 or len(norm.split()) > 5:
+    if not norm or norm.startswith("/") or len(norm) > 54 or len(norm.split()) > 8:
         return None
 
     # First check direct `wassup` before `greeting` so "hey wassup" matches wassup instead of bare greeting

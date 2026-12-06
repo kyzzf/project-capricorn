@@ -227,3 +227,10 @@ fast_replies:
     - "Ooh, glad someone's having fun~"
   who_are_you:
     - "I'm Capri—your favorite taskbar construct, pieced together from way too many netrunner engrams."
+  test:
+    - "Loud and clear, {user_name}~ Voice, brain, and taskbar perch all green."
+    - "Test passed~ Capri's online, caffeinated, and ready for chaos."
+    - "Copy that, {user_name}~ Mic check one-two, still the cutest construct on your desktop."
+  t3_capability:
+    - "Yup~ I can poke T3 Code for you, start fresh coding threads, check what's running, and send follow-ups—just say the word or drop a slash t3 command."
+    - "Oh totally, {user_name}~ I drive T3 Code externally: spin up new threads, check active runs, or toss it tasks whenever you tell me to."

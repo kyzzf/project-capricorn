@@ -1004,7 +1004,7 @@
           rig.setAnimation('headpat');
           fetch('/api/interact', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ part: 'headpat', speak: false }),
+            body: JSON.stringify({ part: 'headpat', speak: true }),
           }).then((r) => r.json()).then((react) => {
             if (react?.reply) showSpeech(react.reply, 1.8);
           }).catch(() => {});
@@ -1055,7 +1055,7 @@
       if (notifyServer) {
         fetch('/api/interact', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ part: 'grabbed', speak: false }),
+          body: JSON.stringify({ part: 'grabbed', speak: true }),
         }).then((r) => r.json()).then((react) => {
           if (react?.reply) showSpeech(react.reply, 1.5);
         }).catch(() => {});
@@ -1105,7 +1105,7 @@
         setDrawerOpen(!drawerOpen);
         const react = await (await fetch('/api/interact', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ part: 'head_click', speak: false }),
+          body: JSON.stringify({ part: 'head_click', speak: drawerOpen }),
         })).json().catch(() => null);
         if (react?.reply && drawerOpen) showSpeech(react.reply, 1.2);
         return;
@@ -1168,7 +1168,7 @@
         rig.setAnimation('poke_torso');
         const react = await (await fetch('/api/interact', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ part: 'poked', speak: false }),
+          body: JSON.stringify({ part: 'poked', speak: true }),
         })).json().catch(() => null);
         if (react?.reply) showSpeech(react.reply, 1.5);
         return;
@@ -1197,7 +1197,7 @@
         rig.startThrow(vx, vy);
         const react = await (await fetch('/api/interact', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ part: 'thrown', speak: false }),
+          body: JSON.stringify({ part: 'thrown', speak: true }),
         })).json().catch(() => null);
         if (react?.reply) showSpeech(react.reply, 1.8);
       } else if (capriY > FLOOR_Y + 6) {
@@ -1205,7 +1205,7 @@
         sliding = false;
         const react = await (await fetch('/api/interact', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ part: 'dropped', speak: false }),
+          body: JSON.stringify({ part: 'dropped', speak: true }),
         })).json().catch(() => null);
         if (react?.reply) showSpeech(react.reply, 1.2);
       } else {
@@ -1215,7 +1215,7 @@
         rig.endGrab();
         const react = await (await fetch('/api/interact', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ part: 'dropped', speak: false }),
+          body: JSON.stringify({ part: 'dropped', speak: true }),
         })).json().catch(() => null);
         if (react?.reply) showSpeech(react.reply, 1.2);
       }
@@ -1452,7 +1452,7 @@
             if (teleportState.notifyReaction) {
               fetch('/api/interact', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ part: 'teleport', speak: false }),
+                body: JSON.stringify({ part: 'teleport', speak: true }),
               }).then((r) => r.json()).then((react) => {
                 if (react?.reply) showSpeech(react.reply, 1.8);
               }).catch(() => {});

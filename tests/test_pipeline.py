@@ -222,6 +222,10 @@ def test_fast_replies_filter_and_instant_voice_cache(tmp_path: Path):
         ("good night", "good_night"),
         ("lol", "laugh"),
         ("who are you?", "who_are_you"),
+        ("test", "test"),
+        ("testing 1 2 3", "test"),
+        ("can you control t3", "t3_capability"),
+        ("can you control t3 code?", "t3_capability"),
     ]:
         hit = fast_replies.match_fast_reply(sample, i18n, user_name="Maxi", enabled=True)
         assert hit is not None, f"Expected fast hit for {sample!r}"
