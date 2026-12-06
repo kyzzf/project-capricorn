@@ -36,7 +36,7 @@ def main() -> None:
     parser.add_argument("--overlay", action="store_true", help="Alias for --mode desktop")
     parser.add_argument("--avatar", choices=["capri_3d", "vrm"], help="Override avatar renderer")
     parser.add_argument("--asr", choices=["local", "groq", "none"], help="Override STT backend")
-    parser.add_argument("--tts", choices=["kokoro", "system", "sovits", "edge"], help="Override TTS backend")
+    parser.add_argument("--tts", choices=["chatterbox", "kokoro", "system", "sovits", "edge"], help="Override TTS backend")
     parser.add_argument("--llm", choices=["claude_cli", "agy_cli", "ollama", "openai_compat", "t3", "deterministic"], help="Override LLM")
     parser.add_argument("--model", help="Override model name (e.g. haiku, qwen2.5:3b)")
     parser.add_argument("--lang", help="Override locale (e.g. en, sv)")

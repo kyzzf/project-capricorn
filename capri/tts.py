@@ -1,12 +1,14 @@
-"""CAPRI's Voice — 100% local free TTS with Kokoro multi-voice blending (for authentic Capri timbre) + automatic fallback."""
+"""CAPRI's Voice — 100% local free TTS: Chatterbox Turbo (Capri LoRA + GPU) -> Kokoro-82M -> System fallback."""
 from __future__ import annotations
 
 import asyncio
 import io
+import json
 import platform
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +22,9 @@ VOICE_FILE = ROOT / "client" / "audio" / "capri.wav"
 
 _kokoro_instance: Any = None
 _kokoro_paths: tuple[str, str] | None = None
+_chatterbox_instance: Any = None
+_chatterbox_key: tuple[str, str, str, str] | None = None
+_chatterbox_lock = threading.Lock()
 
 
 def _download_file(url: str, dest: Path) -> None:
@@ -76,8 +81,163 @@ def _resolve_kokoro_voice(kokoro: Any, kcfg: dict[str, Any]) -> Any:
     return str(kcfg.get("voice", "af_bella"))
 
 
+def _resolve_chatterbox_device(requested: str) -> str:
+    req = (requested or "auto").strip().lower()
+    if req in ("cuda", "cpu", "mps"):
+        return req
+    try:
+        import torch
+        if torch.cuda.is_available():
+            return "cuda"
+        if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+            return "mps"
+    except Exception:
+        pass
+    return "cpu"
+
+
+def _merge_chatterbox_lora(t3_module: Any, adapter_path: Path, adapter_cfg_path: Path | None = None) -> int:
+    """Merge a rank-r safetensors LoRA adapter into Chatterbox Turbo's T3 transformer weights in-place."""
+    import torch
+    from safetensors.torch import load_file
+
+    rank = 8.0
+    alpha = 16.0
+    if adapter_cfg_path and adapter_cfg_path.exists():
+        try:
+            meta = json.loads(adapter_cfg_path.read_text(encoding="utf-8"))
+            acfg = meta.get("adapter") or {}
+            rank = float(acfg.get("rank", rank))
+            alpha = float(acfg.get("alpha", alpha))
+        except Exception:
+            pass
+    scale = alpha / max(1.0, rank)
+
+    tensors = load_file(str(adapter_path), device="cpu")
+    pairs: dict[str, dict[str, Any]] = {}
+    for key, tensor in tensors.items():
+        if key.endswith(".lora_A"):
+            pairs.setdefault(key[:-7], {})["A"] = tensor
+        elif key.endswith(".lora_B"):
+            pairs.setdefault(key[:-7], {})["B"] = tensor
+
+    merged = 0
+    with torch.no_grad():
+        for prefix, ab in pairs.items():
+            if "A" not in ab or "B" not in ab:
+                continue
+            target = t3_module
+            found = True
+            for part in prefix.split("."):
+                if hasattr(target, part):
+                    target = getattr(target, part)
+                elif part.isdigit() and isinstance(target, (list, tuple, torch.nn.ModuleList)):
+                    target = target[int(part)]
+                else:
+                    found = False
+                    break
+            if not found or not hasattr(target, "weight") or target.weight is None:
+                continue
+            weight = target.weight
+            delta = (ab["B"].to(dtype=torch.float32) @ ab["A"].to(dtype=torch.float32)) * scale
+            if tuple(delta.shape) == tuple(weight.shape):
+                weight.add_(delta.to(device=weight.device, dtype=weight.dtype))
+                merged += 1
+            elif tuple(delta.T.shape) == tuple(weight.shape):
+                weight.add_(delta.T.to(device=weight.device, dtype=weight.dtype))
+                merged += 1
+    return merged
+
+
+def _ensure_chatterbox(cfg: dict[str, Any]):
+    global _chatterbox_instance, _chatterbox_key
+    ccfg = cfg.get("chatterbox", {})
+    model_dir = resolve_path(ccfg.get("model_dir", "models/chatterbox/turbo"))
+    ref_path = resolve_path(ccfg.get("ref_audio_path", "models/chatterbox/capri-en-v1/references/neutral.wav"))
+    adapter_path = resolve_path(ccfg.get("adapter_path", "models/chatterbox/capri-en-v1/adapter.safetensors"))
+    adapter_cfg_path = resolve_path(ccfg.get("adapter_config_path", "models/chatterbox/capri-en-v1/adapter.json"))
+    device = _resolve_chatterbox_device(str(ccfg.get("device", "auto")))
+
+    if not ref_path.exists():
+        raise FileNotFoundError(f"Chatterbox Capri voice reference missing: {ref_path}")
+
+    required_weights = ("t3_turbo_v1.safetensors", "s3gen_meanflow.safetensors", "ve.safetensors")
+    if not all((model_dir / f).exists() for f in required_weights):
+        if not ccfg.get("auto_download", True):
+            raise FileNotFoundError(f"Chatterbox Turbo weights missing at {model_dir}")
+        from huggingface_hub import snapshot_download
+        import huggingface_hub.constants as hf_constants
+
+        model_dir.mkdir(parents=True, exist_ok=True)
+        cache_dir = model_dir.parent / ".hf_cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        dl_kwargs = dict(
+            repo_id=str(ccfg.get("repo_id", "ResembleAI/chatterbox-turbo")),
+            revision=str(ccfg.get("revision", "749d1c1a46eb10492095d68fbcf55691ccf137cd")),
+            local_dir=str(model_dir),
+            cache_dir=str(cache_dir),
+            allow_patterns=["*.safetensors", "*.pt", "*.json", "*.txt", "*.md"],
+        )
+        print(f"[tts] downloading ResembleAI/chatterbox-turbo to {model_dir}...", flush=True)
+        try:
+            snapshot_download(**dl_kwargs)
+        except Exception as exc:
+            if "xet" in str(exc).lower() or "hex hash" in str(exc).lower():
+                hf_constants.HF_HUB_DISABLE_XET = True
+                snapshot_download(**dl_kwargs)
+            else:
+                raise
+
+    key = (str(model_dir), str(ref_path), str(adapter_path) if adapter_path.exists() else "", device)
+    if _chatterbox_instance is None or _chatterbox_key != key:
+        from chatterbox.tts_turbo import ChatterboxTurboTTS
+
+        print(f"[tts] loading Chatterbox Turbo on {device}...", flush=True)
+        model = ChatterboxTurboTTS.from_local(model_dir, device=device)
+        if adapter_path.exists():
+            count = _merge_chatterbox_lora(model.t3, adapter_path, adapter_cfg_path)
+            print(f"[tts] merged Capri LoRA adapter ({count} layers) from {adapter_path.name}", flush=True)
+        # NumPy 2.x promotes float32 * Python float to float64 inside norm_loudness; keep float32 for CUDA S3Tokenizer.
+        _orig_norm = model.norm_loudness
+        model.norm_loudness = lambda wav, sr, target_lufs=-27: np.asarray(
+            _orig_norm(wav, sr, target_lufs=target_lufs), dtype=np.float32
+        )
+        model.prepare_conditionals(str(ref_path), norm_loudness=True)
+        _chatterbox_instance = model
+        _chatterbox_key = key
+    return _chatterbox_instance
+
+
 def check(cfg: dict[str, Any]) -> dict[str, Any]:
     backend = str(cfg.get("tts", "kokoro")).lower()
+    if backend == "chatterbox":
+        ccfg = cfg.get("chatterbox", {})
+        model_dir = resolve_path(ccfg.get("model_dir", "models/chatterbox/turbo"))
+        ref_path = resolve_path(ccfg.get("ref_audio_path", "models/chatterbox/capri-en-v1/references/neutral.wav"))
+        adapter_path = resolve_path(ccfg.get("adapter_path", "models/chatterbox/capri-en-v1/adapter.safetensors"))
+        device = _resolve_chatterbox_device(str(ccfg.get("device", "auto")))
+        try:
+            import chatterbox.tts_turbo  # noqa: F401
+            has_pkg = True
+        except ImportError:
+            has_pkg = False
+        weights_ok = all((model_dir / f).exists() for f in ("t3_turbo_v1.safetensors", "s3gen_meanflow.safetensors", "ve.safetensors"))
+        ref_ok = ref_path.exists()
+        lora_note = " + Capri LoRA" if adapter_path.exists() else ""
+        if not has_pkg or not ref_ok:
+            return {
+                "ok": False,
+                "backend": "chatterbox",
+                "ready": False,
+                "detail": f"Chatterbox unavailable (pkg={has_pkg}, ref={ref_ok}); will fall back to {cfg.get('tts_fallback', 'kokoro')}.",
+            }
+        detail = (
+            f"Chatterbox Turbo{lora_note} ready on {device}"
+            if weights_ok
+            else f"Chatterbox Turbo{lora_note} configured on {device} (auto-downloads base weights on first reply)"
+        )
+        return {"ok": True, "backend": "chatterbox", "ready": weights_ok, "detail": detail}
+
     if backend == "kokoro":
         kcfg = cfg.get("kokoro", {})
         model_path = resolve_path(kcfg.get("model_path", "models/kokoro/kokoro-v1.0.onnx"))
@@ -152,6 +312,22 @@ def _sanitize_for_speech(text: str) -> str:
 
 
 def _render_backend(backend: str, text: str, cfg: dict[str, Any], target: Path) -> float:
+    if backend == "chatterbox":
+        ccfg = cfg.get("chatterbox", {})
+        with _chatterbox_lock:
+            model = _ensure_chatterbox(cfg)
+            wav_tensor = model.generate(
+                text,
+                temperature=float(ccfg.get("temperature", 0.8)),
+                top_p=float(ccfg.get("top_p", 0.95)),
+                top_k=int(ccfg.get("top_k", 1000)),
+                repetition_penalty=float(ccfg.get("repetition_penalty", 1.2)),
+            )
+        samples = wav_tensor.squeeze(0).detach().cpu().numpy().astype(np.float32)
+        sr = int(getattr(model, "sr", 24000))
+        sf.write(target, samples, sr, format="WAV")
+        return len(samples) / float(sr)
+
     if backend == "kokoro":
         kokoro = _ensure_kokoro(cfg)
         kcfg = cfg.get("kokoro", {})

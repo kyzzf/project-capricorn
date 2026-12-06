@@ -28,8 +28,13 @@ if (-not (Test-Path ".venv")) {
 
 Write-Host "[CAPRI] Starting desktop overlay on Windows (Ctrl+C to stop)..."
 $PID | Out-File -FilePath $pidFile -Encoding ascii
+$venvPy = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
 try {
-    uv run python main.py --mode desktop @args
+    if (Test-Path $venvPy) {
+        & $venvPy main.py --mode desktop @args
+    } else {
+        uv run --no-sync python main.py --mode desktop @args
+    }
 } finally {
     Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
 }

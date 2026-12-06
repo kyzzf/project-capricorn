@@ -1,9 +1,5 @@
-# Application & runtime configuration for Project Capricorn (CAPRI).
-# Every tunable setting lives here—no magic constants hardcoded in source files.
-
-language: en               # Locale file in lang/<language>.yaml (e.g. en, sv)
+language: en
 fallback_language: en
-
 paths:
   db: data/capri.sqlite
   engrams_dir: engrams
@@ -13,10 +9,8 @@ paths:
   lang_dir: lang
   config_dir: config
   character_files_dir: character_files
-
-# ── Brain (Claude Haiku via terminal CLI default — falls back to Gemini 4 Hydrogen via agy CLI) ─
 brain:
-  provider: claude_cli     # claude_cli | agy_cli | ollama | openai_compat | t3 | deterministic
+  provider: claude_cli
   model: haiku
   fallback_provider: agy_cli
   fallback_model: gemini-4-hydrogen-low
@@ -24,12 +18,12 @@ brain:
   claude_cli:
     binary: claude
     timeout: 45
-    disable_tools: true    # Passes --tools "" so base chat can NEVER perform real local actions
+    disable_tools: true
   agy_cli:
     binary: agy
     model: gemini-4-hydrogen-low
     timeout: 45
-    disable_tools: true    # Passes --settings '{"toolPermission":"strict"}' + --disable-slash-commands
+    disable_tools: true
   ollama:
     url: http://127.0.0.1:11434
     timeout: 90
@@ -37,10 +31,8 @@ brain:
     base_url: http://127.0.0.1:1234/v1
     api_key_env: CAPRI_LLM_API_KEY
     timeout: 90
-
-# ── Ears (100% local free STT) ───────────────────────────────
 asr:
-  backend: local           # local | groq | none
+  backend: local
   sample_rate: 16000
   whisper:
     model: base.en
@@ -48,12 +40,23 @@ asr:
     compute_type: int8
     vad_silence_seconds: 1.2
     vad_threshold: 0.018
-
-# ── Voice (100% local free TTS) ──────────────────────────────
 tts:
-  backend: kokoro          # kokoro | system | sovits | edge
-  fallback: system
-  muted: false             # Toggle live from Capri's quick dock or Config tab
+  backend: chatterbox
+  fallback: kokoro
+  muted: false
+  chatterbox:
+    model_dir: models/chatterbox/turbo
+    repo_id: ResembleAI/chatterbox-turbo
+    revision: 749d1c1a46eb10492095d68fbcf55691ccf137cd
+    ref_audio_path: models/chatterbox/capri-en-v1/references/neutral.wav
+    adapter_path: models/chatterbox/capri-en-v1/adapter.safetensors
+    adapter_config_path: models/chatterbox/capri-en-v1/adapter.json
+    device: auto
+    temperature: 0.8
+    top_p: 0.95
+    top_k: 1000
+    repetition_penalty: 1.2
+    auto_download: true
   kokoro:
     model_path: models/kokoro/kokoro-v1.0.onnx
     voices_path: models/kokoro/voices-v1.0.bin
@@ -70,41 +73,36 @@ tts:
   sovits:
     url: http://127.0.0.1:9880/tts
     ref_audio_path: character_files/main_sample.wav
-    prompt_text: This is a sample voice for you to just get started with, you can replace this with your own voice samples, just make sure it doesn't have any long silences!
+    prompt_text: This is a sample voice for you to just get started with, you can
+      replace this with your own voice samples, just make sure it doesn't have any
+      long silences!
     text_lang: en
     prompt_lang: en
-
-# ── Viewer & Full-Screen Click-Through Desktop Overlay ───────
 viewer:
   host: 127.0.0.1
   port: 8080
   default_stage: transparent
   auto_open_browser: false
   poll_interval_ms: 180
-  speech_fade_seconds: 5.5         # Auto-hide speech bubble this many seconds after speaking ends
-  hide_menu_until_head_click: true # Menu stays completely invisible until you click Capri's head
-
+  speech_fade_seconds: 5.5
+  hide_menu_until_head_click: true
 overlay:
-  fullscreen_clickthrough: true    # Spans full usable screen; empty space clicks straight through!
-  hit_test_hz: 30                  # Cocoa/Win32 cursor hit-check frequency
+  fullscreen_clickthrough: true
+  hit_test_hz: 30
   always_on_top: true
   transparent: true
   frameless: true
   join_all_spaces: true
-  native_audio: true               # Plays audio natively on PC speakers + frame-synced 30fps lip-sync
+  native_audio: true
   fallback_width: 420
   fallback_height: 520
-
-# ── Modular Kits / Engrams Policy ────────────────────────────
 kits:
   auto_unpack_on_start: true
-  default_scripts_enabled: false   # Per-kit BLACKWALL opt-in: user enables script execution per kit with zero limits once enabled!
+  default_scripts_enabled: false
   allow_hot_reload: true
-
-# ── External T3 Code Bridge ──────────────────────────────────
 t3:
   enabled: true
   binary: t3
-  default_project: .        # Portable default (or set CAPRI_T3_PROJECT / edit in Config tab)
-  base_dir: ""
+  default_project: .
+  base_dir: ''
   timeout: 45
