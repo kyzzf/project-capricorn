@@ -14,6 +14,7 @@ ui:
   stop: "Stop"
   listening: "Listening..."
   thinking: "Hmm, let's see..."
+  peeking_screen: "Peeking at your screen..."
   transcribing: "Catching what you said..."
   chat_placeholder: "Say something to Capri, or ask her to poke T3 Code..."
   t3_connected: "T3 Code linked"
@@ -101,6 +102,7 @@ ui:
     speech_fade_label: "Speech bubble fade (seconds)"
     voice_speed_label: "Capri voice speed"
     voice_muted_label: "Mute voice replies"
+    vision_label: "On-demand screen vision (only when asked or needed)"
     avatar_mode_label: "Avatar mode"
     gallery_title: "Avatar Pose Gallery & Controls"
     teleport_btn: "⚡ Lightning Teleport"
@@ -114,6 +116,7 @@ ui:
     chat_tip: "Quick chat"
     mute_tip: "Mute / unmute voice"
     teleport_tip: "Lightning teleport"
+    vision_tip: "Ask about your screen (/see)"
     console_tip: "Open console"
 
 replies:

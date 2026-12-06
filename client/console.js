@@ -495,6 +495,9 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
           <div class="row" style="margin-top:8px">
             <label class="meta"><input type="checkbox" id="s-muted" ${cs.tts_muted ? 'checked' : ''} /> ${esc(tr('ui.settings_tab.voice_muted_label'))}</label>
           </div>
+          <div class="row" style="margin-top:6px">
+            <label class="meta"><input type="checkbox" id="s-vision" ${cs.vision_enabled !== false ? 'checked' : ''} /> ${esc(tr('ui.settings_tab.vision_label'))}</label>
+          </div>
           <div class="meta" style="margin-top:8px">${esc(tr('ui.settings_tab.speech_fade_label'))}</div>
           <input class="field" id="s-fade" type="number" step="0.5" min="1" max="30" value="${esc(cs.speech_fade_seconds ?? 5.5)}" />
           <div class="meta" style="margin-top:8px">${esc(tr('ui.settings_tab.voice_speed_label'))}</div>
@@ -520,6 +523,7 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
               language: bodyEl.querySelector('#s-lang').value,
               brain: { provider: prov, model },
               tts: { muted: bodyEl.querySelector('#s-muted').checked },
+              vision: { enabled: bodyEl.querySelector('#s-vision').checked },
               viewer: { speech_fade_seconds: parseFloat(bodyEl.querySelector('#s-fade').value) || 5.5 },
             },
             character: {

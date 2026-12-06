@@ -14,7 +14,7 @@ import threading
 import time
 import webbrowser
 
-from capri import asr
+from capri import asr, tts
 from capri.companion import CapriCompanion
 from capri.config import load_config
 from capri.overlay import launch_overlay
@@ -78,6 +78,8 @@ def main() -> None:
     )
 
     print(f"[capri] Ready on {url} (mode={mode}, brain={cfg['llm_provider']}/{cfg['model']}, locale={companion.i18n.locale})")
+    if mode in ("desktop", "web"):
+        tts.prewarm_async(cfg)
 
     if mode == "desktop":
         if not args.no_greeting:

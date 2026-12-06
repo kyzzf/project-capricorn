@@ -78,12 +78,17 @@ tts:
       long silences!
     text_lang: en
     prompt_lang: en
+vision:
+  enabled: true
+  auto_detect: true
+  max_width: 1280
+  jpeg_quality: 80
 viewer:
   host: 127.0.0.1
   port: 8080
   default_stage: transparent
   auto_open_browser: false
-  poll_interval_ms: 180
+  poll_interval_ms: 110
   speech_fade_seconds: 5.5
   hide_menu_until_head_click: true
 overlay:

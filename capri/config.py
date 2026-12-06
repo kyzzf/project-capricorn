@@ -111,6 +111,7 @@ def load_config(config_dir: Path | str | None = None) -> dict[str, Any]:
         "edge": tts_cfg.get("edge", {}),
         "sovits": tts_cfg.get("sovits", {}),
         "viewer": app.get("viewer", {}),
+        "vision": app.get("vision", {"enabled": True, "auto_detect": True, "max_width": 1280, "jpeg_quality": 80}),
         "overlay": app.get("overlay", {}),
         "kits": app.get("kits", {}),
         "t3": app.get("t3", {}),

@@ -25,6 +25,30 @@ _kokoro_paths: tuple[str, str] | None = None
 _chatterbox_instance: Any = None
 _chatterbox_key: tuple[str, str, str, str] | None = None
 _chatterbox_lock = threading.Lock()
+_prewarm_started = False
+
+
+def prewarm_async(cfg: dict[str, Any]) -> None:
+    """Load the active TTS model onto GPU/CPU in a background thread so the first spoken reply is fast."""
+    global _prewarm_started
+    if _prewarm_started or cfg.get("tts_muted", False):
+        return
+    backend = str(cfg.get("tts", "kokoro")).lower()
+    if backend not in ("chatterbox", "kokoro"):
+        return
+    _prewarm_started = True
+
+    def _worker() -> None:
+        try:
+            if backend == "chatterbox":
+                with _chatterbox_lock:
+                    _ensure_chatterbox(cfg)
+            elif backend == "kokoro":
+                _ensure_kokoro(cfg)
+        except Exception as exc:
+            print(f"[tts] background prewarm skipped ({exc})", flush=True)
+
+    threading.Thread(target=_worker, daemon=True, name="capri-tts-prewarm").start()
 
 
 def _download_file(url: str, dest: Path) -> None:

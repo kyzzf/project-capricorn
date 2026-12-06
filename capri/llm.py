@@ -8,6 +8,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +17,24 @@ import requests
 
 from capri.config import get_env_key
 from capri.i18n import LanguagePack
+
+_claude_cooldown_until: float = 0.0
+
+
+def reset_provider_cooldown() -> None:
+    global _claude_cooldown_until
+    _claude_cooldown_until = 0.0
+
+
+def _strip_streaming_tags(raw: str) -> str:
+    """Clean partial `[mood:...]`, `[anim:...]`, `[t3:...]` tags for live speech-bubble display."""
+    text = raw or ""
+    text = _MOOD_RE.sub("", text, count=1)
+    text = _ANIM_RE.sub(" ", text)
+    text = _T3_ACTION_RE.sub(" ", text)
+    # Hide an incomplete trailing/leading tag while it is mid-token (e.g. "[mood:hap")
+    text = re.sub(r"\[(?:mood|anim|t3)[^\]]*$", "", text, flags=re.I)
+    return text.strip()
 
 VALID_MOODS = ("neutral", "happy", "relaxed", "thinking", "surprised", "angry", "sad", "mischievous")
 VALID_ANIMS = (
@@ -200,7 +220,10 @@ def generate_reply(
     memory_context: str = "",
     t3_summary: str = "",
     t3_bridge: Any | None = None,
+    image_path: Path | None = None,
+    on_partial: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
+    global _claude_cooldown_until
     provider = str(cfg.get("llm_provider", "claude_cli")).lower()
     model = str(cfg.get("model", "haiku"))
     user_name = str(cfg.get("user_name", "Maxi"))
@@ -251,15 +274,38 @@ def generate_reply(
         }
 
     if provider == "claude_cli":
+        fb_prov = str(cfg.get("llm_fallback_provider", "")).lower()
+        fb_model = str(cfg.get("llm_fallback_model", cfg.get("agy_cli", {}).get("model", "gemini-4-hydrogen-low")))
+        # Skip burning ~1.7s per turn on a recently-failed Claude CLI while in cooldown (live streaming turns only)
+        if on_partial is not None and fb_prov == "agy_cli" and time.monotonic() < _claude_cooldown_until:
+            try:
+                raw = _call_agy_cli(
+                    system_prompt, recent_history, user_text, fb_model, cfg,
+                    image_path=image_path, on_partial=on_partial,
+                )
+                res = _unpack(raw, "agy_cli", fb_model)
+                res["fallback_from"] = "claude_cli"
+                return res
+            except Exception as agy_exc:
+                return _deterministic_fallback(
+                    user_text, cfg, i18n, reason=f"agy fallback unavailable ({agy_exc})",
+                )
         try:
-            raw = _call_claude_cli(system_prompt, recent_history, user_text, model, cfg)
+            raw = _call_claude_cli(
+                system_prompt, recent_history, user_text, model, cfg,
+                image_path=image_path, on_partial=on_partial,
+            )
+            _claude_cooldown_until = 0.0
             return _unpack(raw, "claude_cli", model)
         except Exception as claude_exc:
-            fb_prov = str(cfg.get("llm_fallback_provider", "")).lower()
-            fb_model = str(cfg.get("llm_fallback_model", cfg.get("agy_cli", {}).get("model", "gemini-4-hydrogen-low")))
+            if on_partial is not None and fb_prov == "agy_cli":
+                _claude_cooldown_until = time.monotonic() + float(cfg.get("claude_cli", {}).get("cooldown_seconds", 300))
             if fb_prov == "agy_cli":
                 try:
-                    raw = _call_agy_cli(system_prompt, recent_history, user_text, fb_model, cfg)
+                    raw = _call_agy_cli(
+                        system_prompt, recent_history, user_text, fb_model, cfg,
+                        image_path=image_path, on_partial=on_partial,
+                    )
                     res = _unpack(raw, "agy_cli", fb_model)
                     res["fallback_from"] = "claude_cli"
                     return res
@@ -275,7 +321,10 @@ def generate_reply(
     if provider == "agy_cli":
         agy_model = model if model and model != "haiku" else str(cfg.get("agy_cli", {}).get("model", "gemini-4-hydrogen-low"))
         try:
-            raw = _call_agy_cli(system_prompt, recent_history, user_text, agy_model, cfg)
+            raw = _call_agy_cli(
+                system_prompt, recent_history, user_text, agy_model, cfg,
+                image_path=image_path, on_partial=on_partial,
+            )
             return _unpack(raw, "agy_cli", agy_model)
         except Exception as exc:
             return _deterministic_fallback(user_text, cfg, i18n, reason=f"Antigravity CLI unavailable ({exc})")
@@ -310,6 +359,9 @@ def _call_claude_cli(
     user_text: str,
     model: str,
     cfg: dict[str, Any],
+    *,
+    image_path: Path | None = None,
+    on_partial: Callable[[str], None] | None = None,
 ) -> str:
     binary = find_claude_binary(cfg)
     if not binary:
@@ -324,7 +376,12 @@ def _call_claude_cli(
             speaker = cfg.get("user_name", "User") if msg["role"] == "user" else cfg.get("name", "Capri")
             lines.append(f"{speaker}: {msg['content']}")
         lines.append("")
+    if image_path is not None and image_path.exists():
+        lines.append(
+            f"[On-demand screen capture saved at {image_path}. Inspect ONLY this image with the Read tool to answer {cfg.get('user_name', 'User')}'s question concisely.]"
+        )
     lines.append(f"{cfg.get('user_name', 'User')}: {user_text}")
+    stdin_payload = "\n".join(lines)
 
     env = dict(os.environ)
     env.pop("CLAUDECODE", None)
@@ -333,13 +390,77 @@ def _call_claude_cli(
     safe_sys_prompt = " ".join(system_prompt.splitlines()) if binary.lower().endswith((".cmd", ".bat")) else system_prompt
 
     cmd = [binary, "-p", "--model", model]
-    if ccfg.get("disable_tools", True):
+    if image_path is not None and image_path.exists():
+        cmd.extend(["--tools", "Read", "--allowedTools", "Read"])
+    elif ccfg.get("disable_tools", True):
         cmd.extend(["--tools", ""])
     cmd.extend(["--no-session-persistence", "--system-prompt", safe_sys_prompt])
 
+    if on_partial is not None:
+        cmd.extend(["--verbose", "--output-format", "stream-json", "--include-partial-messages"])
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=tempfile.gettempdir(),
+            env=env,
+            **_hidden_subprocess_kwargs(),
+        )
+        assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+        try:
+            proc.stdin.write(stdin_payload)
+            proc.stdin.close()
+        except Exception:
+            pass
+        chunks: list[str] = []
+        final_result = ""
+        is_err = False
+        err_msg = ""
+        deadline = time.monotonic() + timeout
+        for raw_line in proc.stdout:
+            if time.monotonic() > deadline:
+                proc.kill()
+                raise RuntimeError("Claude CLI timed out")
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                evt = json.loads(line)
+            except Exception:
+                continue
+            etype = evt.get("type")
+            if etype == "stream_event":
+                delta = (evt.get("event") or {}).get("delta") or {}
+                if delta.get("type") == "text_delta" and delta.get("text"):
+                    chunks.append(str(delta["text"]))
+                    clean = _strip_streaming_tags("".join(chunks))
+                    if clean:
+                        try:
+                            on_partial(clean)
+                        except Exception:
+                            pass
+            elif etype == "result":
+                if evt.get("is_error"):
+                    is_err = True
+                    err_msg = str(evt.get("result") or "Claude CLI error")
+                elif evt.get("result"):
+                    final_result = str(evt["result"])
+        stderr_out = proc.stderr.read()
+        rc = proc.wait(timeout=5)
+        if rc != 0 or is_err:
+            raise RuntimeError((err_msg or stderr_out or f"exit {rc}").strip()[:220])
+        out = ("".join(chunks) or final_result).strip()
+        if not out:
+            raise RuntimeError("Claude CLI returned empty output")
+        return out
+
     proc = subprocess.run(
         cmd,
-        input="\n".join(lines),
+        input=stdin_payload,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -364,6 +485,9 @@ def _call_agy_cli(
     user_text: str,
     model: str,
     cfg: dict[str, Any],
+    *,
+    image_path: Path | None = None,
+    on_partial: Callable[[str], None] | None = None,
 ) -> str:
     binary = find_agy_binary(cfg)
     if not binary:
@@ -371,15 +495,23 @@ def _call_agy_cli(
     acfg = cfg.get("agy_cli", {})
     timeout = int(acfg.get("timeout", 45))
 
+    has_image = image_path is not None and image_path.exists()
     parts: list[str] = []
     if system_prompt:
-        parts.append(f"System instructions (follow strictly; do not run tools or shell commands):\n{system_prompt}")
+        rule_line = (
+            f"System instructions (follow strictly; ONLY inspect the screenshot at {image_path} using read_file, do not run shell commands or edit files):"
+            if has_image
+            else "System instructions (follow strictly; do not run tools or shell commands):"
+        )
+        parts.append(f"{rule_line}\n{system_prompt}")
     if history:
         hist_lines = ["Recent conversation:"]
         for msg in history[-10:]:
             speaker = cfg.get("user_name", "User") if msg["role"] == "user" else cfg.get("name", "Capri")
             hist_lines.append(f"{speaker}: {msg['content']}")
         parts.append("\n".join(hist_lines))
+    if has_image:
+        parts.append(f"[Temporary screen capture: {image_path} — inspect it with read_file to answer the user concisely.]")
     parts.append(f"{cfg.get('user_name', 'User')}: {user_text}")
     full_prompt = "\n\n".join(parts)
 
@@ -389,11 +521,74 @@ def _call_agy_cli(
         model,
         "--disable-slash-commands",
         "--output-format",
-        "text",
+        "stream-json" if on_partial is not None else "text",
     ]
-    if acfg.get("disable_tools", True):
+    if has_image:
+        vis_settings = {
+            "toolPermission": "request-review",
+            "allowNonWorkspaceAccess": True,
+            "permissions": {
+                "allow": ["read_file"],
+                "deny": ["run_command", "write_file", "edit_file"],
+            },
+        }
+        cmd.extend(["--settings", json.dumps(vis_settings)])
+    elif acfg.get("disable_tools", True):
         cmd.extend(["--settings", json.dumps({"toolPermission": "strict"})])
     cmd.extend(["-p", full_prompt])
+
+    if on_partial is not None:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=tempfile.gettempdir(),
+            **_hidden_subprocess_kwargs(),
+        )
+        assert proc.stdout is not None and proc.stderr is not None
+        chunks: list[str] = []
+        final_resp = ""
+        err_msg = ""
+        deadline = time.monotonic() + timeout
+        for raw_line in proc.stdout:
+            if time.monotonic() > deadline:
+                proc.kill()
+                raise RuntimeError("Antigravity CLI timed out")
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                evt = json.loads(line)
+            except Exception:
+                continue
+            if evt.get("event") == "step_update":
+                su = evt.get("step_update") or {}
+                if su.get("step_type") == "agent_response" and su.get("text_delta"):
+                    chunks.append(str(su["text_delta"]))
+                    clean = _strip_streaming_tags("".join(chunks))
+                    if clean:
+                        try:
+                            on_partial(clean)
+                        except Exception:
+                            pass
+            elif evt.get("event") == "result":
+                res_obj = evt.get("result") or evt
+                if isinstance(res_obj, dict):
+                    if res_obj.get("error"):
+                        err_msg = str(res_obj["error"])
+                    elif res_obj.get("response"):
+                        final_resp = str(res_obj["response"])
+        stderr_out = proc.stderr.read()
+        rc = proc.wait(timeout=5)
+        if rc != 0 or err_msg:
+            raise RuntimeError((err_msg or stderr_out or f"exit {rc}").strip()[:220])
+        out = ("".join(chunks) or final_resp).strip()
+        if not out:
+            raise RuntimeError("Antigravity CLI returned empty output")
+        return out
 
     proc = subprocess.run(
         cmd,

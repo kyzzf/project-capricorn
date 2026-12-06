@@ -337,6 +337,8 @@ def _make_handler(viewer: ViewerServer):
                             str(body.get("text", "")),
                             speak_reply=bool(body.get("speak", True)),
                             source="desktop",
+                            force_vision=bool(body.get("vision", False)),
+                            async_tts=bool(body.get("async_tts", False)),
                         )
                     )
 

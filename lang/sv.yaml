@@ -14,6 +14,7 @@ ui:
   stop: "Stopp"
   listening: "Lyssnar..."
   thinking: "Hmm, ska vi se..."
+  peeking_screen: "Kikar på din skärm..."
   transcribing: "Fångar vad du sa..."
   chat_placeholder: "Prata med Capri, eller be henne väcka T3 Code..."
   t3_connected: "T3 Code ansluten"
@@ -101,6 +102,7 @@ ui:
     speech_fade_label: "Pratbubbla försvinner efter (sek)"
     voice_speed_label: "Rösthastighet"
     voice_muted_label: "Tysta röstsvar"
+    vision_label: "Skärmsyn vid behov (tar bara skärmbild när du frågar)"
     avatar_mode_label: "Avatarläge"
     gallery_title: "Avatar-galleri & Kontroller"
     teleport_btn: "⚡ Blixtteleport"
@@ -114,6 +116,7 @@ ui:
     chat_tip: "Snabbchatt"
     mute_tip: "Tysta / slå på röst"
     teleport_tip: "Blixtteleport"
+    vision_tip: "Fråga om skärmen (/see)"
     console_tip: "Öppna konsol"
 
 replies:

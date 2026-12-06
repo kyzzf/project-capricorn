@@ -143,3 +143,26 @@ def test_kokoro_falls_back_to_system_when_offline(tmp_path: Path):
     assert res["backend"] == "system"
     assert res["fallback_used"] is True
     assert out_wav.exists()
+
+
+def test_on_demand_screen_vision_trigger_and_streaming_tag_strip():
+    from capri import vision
+
+    cfg = load_config()
+    cfg["vision"] = {"enabled": True, "auto_detect": True}
+    # Normal chat must NOT trigger screen capture
+    assert vision.needs_screen_vision("Hey Capri, how are you?", cfg) is False
+    assert vision.needs_screen_vision("Tell me a joke about netrunners", cfg) is False
+    # Explicit screen questions (EN + SV) and /see MUST trigger screen capture
+    assert vision.needs_screen_vision("What's on my screen right now?", cfg) is True
+    assert vision.needs_screen_vision("Can you see this error?", cfg) is True
+    assert vision.needs_screen_vision("Vad är på min skärm?", cfg) is True
+    assert vision.needs_screen_vision("/see explain this", cfg) is True
+    assert vision.strip_see_command("/see explain this") == "explain this"
+    # Disabled vision never triggers
+    cfg["vision"]["enabled"] = False
+    assert vision.needs_screen_vision("What's on my screen?", cfg, force=True) is False
+
+    # Streaming tag cleaner hides complete and incomplete mood/anim tags
+    assert llm._strip_streaming_tags("[mood:hap") == ""
+    assert llm._strip_streaming_tags("[mood:happy] [anim:wave] Hey Maxi!") == "Hey Maxi!"

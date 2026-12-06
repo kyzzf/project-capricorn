@@ -223,6 +223,7 @@
   <div id="quick-dock">
     <button class="qd-btn qd-core" id="qd-core" data-state="idle" title="Quick chat">◆</button>
     <button class="qd-btn" id="qd-mic" title="Voice talk">🎙</button>
+    <button class="qd-btn" id="qd-eye" title="Ask about your screen (/see)">👁</button>
     <button class="qd-btn" id="qd-mute" title="Mute / unmute voice">🔊</button>
     <button class="qd-btn" id="qd-tp" title="Lightning teleport">⚡</button>
     <button class="qd-btn" id="qd-menu" title="Open console">☰</button>
@@ -383,6 +384,7 @@
     const qcSendEl = document.getElementById('qc-send');
     const qdCoreEl = document.getElementById('qd-core');
     const qdMicEl = document.getElementById('qd-mic');
+    const qdEyeEl = document.getElementById('qd-eye');
     const qdMuteEl = document.getElementById('qd-mute');
     const qdTpEl = document.getElementById('qd-tp');
     const qdMenuEl = document.getElementById('qd-menu');
@@ -433,13 +435,16 @@
 
     function syncQuickDockState() {
       const muted = Boolean(appState?.config_summary?.tts_muted);
+      const visOn = appState?.config_summary?.vision_enabled !== false;
       qdMuteEl.textContent = muted ? '🔇' : '🔊';
       qdMuteEl.classList.toggle('active', muted);
+      qdEyeEl.style.opacity = visOn ? '1' : '0.45';
       qdMicEl.classList.toggle('active', quickMicActive);
       const qd = appState?.i18n?.strings?.ui?.quick_dock || {};
       if (qd.chat_placeholder) qcInputEl.placeholder = qd.chat_placeholder;
       if (qd.mic_tip) qdMicEl.title = qd.mic_tip;
       if (qd.chat_tip) qdCoreEl.title = qd.chat_tip;
+      if (qd.vision_tip) qdEyeEl.title = qd.vision_tip;
       if (qd.mute_tip) qdMuteEl.title = qd.mute_tip;
       if (qd.teleport_tip) qdTpEl.title = qd.teleport_tip;
       if (qd.console_tip) qdMenuEl.title = qd.console_tip;
@@ -451,6 +456,26 @@
     quickChatEl.addEventListener('pointerleave', () => { quickDockHovered = false; });
 
     qdCoreEl.addEventListener('click', () => { touchInteraction(); setQuickChatOpen(!quickChatOpen); });
+    qdEyeEl.addEventListener('click', () => {
+      touchInteraction();
+      if (!quickChatOpen) {
+        setQuickChatOpen(true);
+        if (!qcInputEl.value.trim()) qcInputEl.value = '/see ';
+        setTimeout(() => { qcInputEl.focus(); qcInputEl.setSelectionRange(qcInputEl.value.length, qcInputEl.value.length); }, 25);
+      } else {
+        const cur = qcInputEl.value.trim();
+        if (!cur || cur === '/see') {
+          qcInputEl.value = '';
+          setQuickChatOpen(false);
+          sendChat('/see What is on my screen right now?');
+        } else if (!cur.startsWith('/see')) {
+          qcInputEl.value = `/see ${cur}`;
+          submitQuickChat();
+        } else {
+          submitQuickChat();
+        }
+      }
+    });
     qdMenuEl.addEventListener('click', () => { touchInteraction(); setDrawerOpen(!drawerOpen); });
     qdMuteEl.addEventListener('click', async () => {
       touchInteraction();
@@ -526,26 +551,87 @@
       return pts;
     }
 
+    function drawRedGlitchSlices(cx, bottomY, height, intensity = 1.0, width = 148) {
+      if (intensity <= 0.02) return;
+      const topY = bottomY - height;
+      const sliceCount = Math.max(5, Math.round(11 * intensity));
+      fxCtx.save();
+      for (let i = 0; i < sliceCount; i++) {
+        const sy = topY + Math.random() * height;
+        const sh = 2 + Math.random() * (10 * intensity + 3);
+        const sw = width * (0.35 + Math.random() * 1.15);
+        const jitterX = (Math.random() - 0.5) * 96 * intensity;
+        const roll = Math.random();
+        if (roll < 0.22) {
+          // White-hot crimson scan slice
+          fxCtx.fillStyle = `rgba(255, 240, 244, ${0.88 * intensity})`;
+        } else if (roll < 0.72) {
+          // Electric Capri-red glitch tear
+          fxCtx.fillStyle = `rgba(255, 13, 58, ${(0.55 + Math.random() * 0.35) * intensity})`;
+        } else {
+          // Deep crimson static block
+          fxCtx.fillStyle = `rgba(145, 0, 28, ${0.72 * intensity})`;
+        }
+        fxCtx.shadowColor = '#ff0d3a';
+        fxCtx.shadowBlur = roll < 0.22 ? 10 : 16;
+        fxCtx.fillRect(cx - sw * 0.5 + jitterX, sy, sw, sh);
+        // Thin dark scanline cut inside thicker glitch bars for crisp CRT/netrunner tear look
+        if (sh > 6 && Math.random() < 0.65) {
+          fxCtx.shadowBlur = 0;
+          fxCtx.fillStyle = `rgba(14, 2, 6, ${0.75 * intensity})`;
+          fxCtx.fillRect(cx - sw * 0.52 + jitterX, sy + sh * 0.45, sw * 1.04, 1.5);
+        }
+      }
+      fxCtx.restore();
+    }
+
+    function buildGlitchBolt(x1, y1, x2, y2, jag = 42, depth = 4) {
+      const pts = buildJaggedBolt(x1, y1, x2, y2, jag, depth);
+      // Inject sharp digital stepped-trace kinks so the lightning feels glitched/cybernetic!
+      const glitched = [pts[0]];
+      for (let i = 1; i < pts.length - 1; i++) {
+        const pt = pts[i];
+        if (Math.random() < 0.38) {
+          const stepX = (Math.random() - 0.5) * 38;
+          glitched.push({ x: pt.x + stepX, y: pt.y });
+          glitched.push({ x: pt.x + stepX, y: pt.y + (Math.random() - 0.5) * 24 });
+        } else {
+          glitched.push(pt);
+        }
+      }
+      glitched.push(pts[pts.length - 1]);
+      return glitched;
+    }
+
     function drawCapriRedBolt(pts, alpha = 1, width = 4.2) {
       if (!pts || pts.length < 2 || alpha <= 0.01) return;
-      const strokePath = () => {
+      const strokePath = (ox = 0, oy = 0) => {
         fxCtx.beginPath();
-        fxCtx.moveTo(pts[0].x, pts[0].y);
-        for (let i = 1; i < pts.length; i++) fxCtx.lineTo(pts[i].x, pts[i].y);
+        fxCtx.moveTo(pts[0].x + ox, pts[0].y + oy);
+        for (let i = 1; i < pts.length; i++) fxCtx.lineTo(pts[i].x + ox, pts[i].y + oy);
         fxCtx.stroke();
       };
       fxCtx.save();
-      fxCtx.lineCap = 'round';
+      fxCtx.lineCap = 'square';
       fxCtx.lineJoin = 'miter';
+      // 0. Displaced crimson glitch ghost echo
+      const ghostDx = (Math.random() - 0.5) * 18;
+      const ghostDy = (Math.random() - 0.5) * 8;
+      fxCtx.globalAlpha = alpha * 0.36;
+      fxCtx.strokeStyle = '#9e0020';
+      fxCtx.shadowColor = '#ff0d3a';
+      fxCtx.shadowBlur = 12;
+      fxCtx.lineWidth = width * 2.2;
+      strokePath(ghostDx, ghostDy);
       // 1. Wide deep Capri-red plasma halo
-      fxCtx.globalAlpha = alpha * 0.42;
+      fxCtx.globalAlpha = alpha * 0.44;
       fxCtx.strokeStyle = '#c80028';
       fxCtx.shadowColor = '#ff0d3a';
       fxCtx.shadowBlur = 24;
       fxCtx.lineWidth = width * 4.4;
       strokePath();
       // 2. Electric Capri-red body
-      fxCtx.globalAlpha = alpha * 0.92;
+      fxCtx.globalAlpha = alpha * 0.94;
       fxCtx.strokeStyle = '#ff0d3a';
       fxCtx.shadowColor = '#ff1f4b';
       fxCtx.shadowBlur = 14;
@@ -637,55 +723,64 @@
 
         if (ts.phase === 'out') {
           const p = Math.min(1, ts.t / ts.durOut);
-          drawRedEnergyPillar(ox, obot, capriPixelHeight * (1.2 + p * 0.7), 0.9 * (1 - p * 0.25));
-          // Vertical crimson strike onto departure spot + local crackling arcs
-          const strike = buildJaggedBolt(ox + (Math.random() - 0.5) * 32, Math.max(0, oy - capriPixelHeight * 1.45), ox, obot, 34, 4);
-          drawCapriRedBolt(strike, 1.0, 4.2);
+          const strobe = Math.random() < 0.22 ? 0.45 : 1.0;
+          drawRedEnergyPillar(ox, obot, capriPixelHeight * (1.2 + p * 0.75), 0.9 * strobe * (1 - p * 0.2));
+          drawRedGlitchSlices(ox, obot, capriPixelHeight * 1.05, (0.65 + p * 0.55) * strobe, 165);
+          // Vertical crimson glitch-lightning strike onto departure spot + local crackling arcs
+          const strike = buildGlitchBolt(ox + (Math.random() - 0.5) * 38, Math.max(0, oy - capriPixelHeight * 1.5), ox, obot, 36, 4);
+          drawCapriRedBolt(strike, strobe, 4.2);
           for (let k = 0; k < 3; k++) {
             const a1 = Math.random() * Math.PI * 2;
-            const rad = 36 + Math.random() * 72;
-            const arc = buildJaggedBolt(ox, oy + (Math.random() - 0.5) * 60, ox + Math.cos(a1) * rad, oy + Math.sin(a1) * rad, 18, 3);
-            drawCapriRedBolt(arc, 0.85, 2.2);
+            const rad = 38 + Math.random() * 84;
+            const arc = buildGlitchBolt(ox, oy + (Math.random() - 0.5) * 70, ox + Math.cos(a1) * rad, oy + Math.sin(a1) * rad, 20, 3);
+            drawCapriRedBolt(arc, 0.85 * strobe, 2.2);
           }
         } else if (ts.phase === 'arc') {
           const p = Math.min(1, ts.t / ts.durArc);
           const headX = ox + (dx - ox) * Math.min(1, p * 1.15);
-          const headY = oy + (dy - oy) * Math.min(1, p * 1.15) - Math.sin(p * Math.PI) * 54;
+          const headY = oy + (dy - oy) * Math.min(1, p * 1.15) - Math.sin(p * Math.PI) * 52;
           const tailT = Math.max(0, p - 0.55) / 0.45;
           const tailX = ox + (dx - ox) * tailT * 0.65;
           const tailY = oy + (dy - oy) * tailT * 0.65;
+          const strobe = Math.random() < 0.16 ? 0.5 : 1.0;
 
-          // Primary jagged Capri-red lightning bolt dashing across the screen!
-          const mainBolt = buildJaggedBolt(tailX, tailY, headX, headY, 44, 5);
-          drawCapriRedBolt(mainBolt, 1.0, 4.8);
+          // Glitch-tearing red scanlines scattered along the cross-screen dash path!
+          drawRedGlitchSlices(headX, headY + capriPixelHeight * 0.35, capriPixelHeight * 0.72, 0.9 * strobe, 130);
+          if (p < 0.55) drawRedGlitchSlices(ox, obot, capriPixelHeight, (0.55 - p) * 1.3, 150);
+
+          // Primary digital-glitched Capri-red lightning bolt dashing across the screen!
+          const mainBolt = buildGlitchBolt(tailX, tailY, headX, headY, 46, 5);
+          drawCapriRedBolt(mainBolt, strobe, 4.8);
           // Secondary parallel crackling crimson filament
-          const echoBolt = buildJaggedBolt(tailX, tailY + (Math.random() - 0.5) * 24, headX, headY + (Math.random() - 0.5) * 24, 56, 4);
-          drawCapriRedBolt(echoBolt, 0.72, 2.4);
-          // 2 forked side branches peeling off the main bolt
-          for (let b = 0; b < 2; b++) {
-            const idx = Math.floor(mainBolt.length * (0.28 + b * 0.34));
+          const echoBolt = buildGlitchBolt(tailX, tailY + (Math.random() - 0.5) * 30, headX, headY + (Math.random() - 0.5) * 30, 58, 4);
+          drawCapriRedBolt(echoBolt, 0.75 * strobe, 2.4);
+          // 3 forked glitch branches peeling off the main bolt
+          for (let b = 0; b < 3; b++) {
+            const idx = Math.floor(mainBolt.length * (0.20 + b * 0.28));
             const rootPt = mainBolt[Math.min(mainBolt.length - 1, idx)];
-            const branch = buildJaggedBolt(
+            const branch = buildGlitchBolt(
               rootPt.x, rootPt.y,
-              rootPt.x + (Math.random() - 0.5) * 160,
-              rootPt.y + (Math.random() - 0.5) * 130,
-              22, 3
+              rootPt.x + (Math.random() - 0.5) * 175,
+              rootPt.y + (Math.random() - 0.5) * 135,
+              24, 3
             );
-            drawCapriRedBolt(branch, 0.75, 1.8);
+            drawCapriRedBolt(branch, 0.78 * strobe, 1.8);
           }
-          if (Math.random() < 0.75) spawnRedSparks(headX, headY, 3, 0.7);
+          if (Math.random() < 0.8) spawnRedSparks(headX, headY, 3, 0.8);
         } else if (ts.phase === 'in') {
           const p = Math.min(1, ts.t / ts.durIn);
           const fade = 1 - p;
-          drawRedEnergyPillar(dx, dbot, capriPixelHeight * (1.7 - p * 0.5), fade * 0.95);
-          if (fade > 0.15) {
-            const arrivalBolt = buildJaggedBolt(dx + (Math.random() - 0.5) * 28, Math.max(0, dy - capriPixelHeight * 1.65), dx, dbot, 32, 4);
-            drawCapriRedBolt(arrivalBolt, fade, 4.4 * fade + 1.0);
-            for (let k = 0; k < 2; k++) {
+          const strobe = Math.random() < 0.2 ? 0.5 : 1.0;
+          drawRedEnergyPillar(dx, dbot, capriPixelHeight * (1.7 - p * 0.5), fade * 0.95 * strobe);
+          drawRedGlitchSlices(dx, dbot, capriPixelHeight * 1.08, fade * 1.15 * strobe, 180);
+          if (fade > 0.12) {
+            const arrivalBolt = buildGlitchBolt(dx + (Math.random() - 0.5) * 34, Math.max(0, dy - capriPixelHeight * 1.65), dx, dbot, 34, 4);
+            drawCapriRedBolt(arrivalBolt, fade * strobe, 4.4 * fade + 1.0);
+            for (let k = 0; k < 3; k++) {
               const ang = Math.random() * Math.PI * 2;
-              const rad = 32 + Math.random() * 82;
-              const staticArc = buildJaggedBolt(dx, dy + (Math.random() - 0.5) * 70, dx + Math.cos(ang) * rad, dy + Math.sin(ang) * rad, 18, 3);
-              drawCapriRedBolt(staticArc, fade * 0.85, 2.0);
+              const rad = 36 + Math.random() * 88;
+              const staticArc = buildGlitchBolt(dx, dy + (Math.random() - 0.5) * 75, dx + Math.cos(ang) * rad, dy + Math.sin(ang) * rad, 20, 3);
+              drawCapriRedBolt(staticArc, fade * 0.85 * strobe, 2.0);
             }
           }
         }
@@ -819,7 +914,7 @@
       rig.setAnimation('thinking');
       const res = await (await fetch('/api/chat', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, speak: true }),
+        body: JSON.stringify({ text, speak: true, async_tts: true }),
       })).json();
       if (res.reply) showSpeech(res.reply, res.audio?.duration || 2);
       if (res.animation) rig.setAnimation(res.animation);
@@ -1204,7 +1299,11 @@
               rig.setAnimation(av.animation);
             }
           }
-          if (av.subtitle && !data.envelope && !data.audio && av.behavioral_state === 'listening') {
+          if (av.subtitle && !data.envelope && !data.audio && (
+            av.behavioral_state === 'listening'
+            || av.behavioral_state === 'streaming'
+            || av.behavioral_state === 'thinking'
+          )) {
             showSpeech(av.subtitle, 10);
           }
         }
@@ -1323,13 +1422,15 @@
         }
       }
 
-      // 2b. Pure Capri-Red Lightning Teleport (departure zap -> cross-screen red arc -> arrival strike)
+      // 2b. Pure Capri-Red Glitch Lightning Teleport (departure glitch -> cross-screen red arc -> arrival glitch)
+      let teleportJitterX = 0;
       if (teleportState) {
         teleportState.t += dt;
         if (teleportState.phase === 'out') {
           const p = Math.min(1, teleportState.t / teleportState.durOut);
           const sScale = Math.max(0.04, 1 - p * p);
-          rig.root.visible = true;
+          teleportJitterX = (Math.random() - 0.5) * 44 * (0.4 + p);
+          rig.root.visible = Math.random() > p * 0.55;
           rig.root.scale.set(pxPerUnit * sScale, pxPerUnit * (1 + p * 0.65), pxPerUnit * sScale);
           if (p >= 1) {
             rig.root.visible = false;
@@ -1361,9 +1462,11 @@
           const p = Math.min(1, teleportState.t / teleportState.durIn);
           const ease = 1 - Math.pow(1 - p, 3);
           const sScale = Math.min(1, 0.12 + ease * 0.88);
-          rig.root.visible = true;
+          teleportJitterX = (Math.random() - 0.5) * 42 * (1 - p);
+          rig.root.visible = p > 0.35 || Math.random() > 0.35;
           rig.root.scale.set(pxPerUnit * sScale, pxPerUnit * (1 + (1 - ease) * 0.55), pxPerUnit * sScale);
           if (p >= 1) {
+            rig.root.visible = true;
             rig.root.scale.setScalar(pxPerUnit);
             teleportState = null;
           }
@@ -1384,7 +1487,7 @@
         }
       }
 
-      rig.root.position.set(capriX, capriY, 0);
+      rig.root.position.set(capriX + teleportJitterX, capriY, 0);
 
       // 3. Lip-sync smoothing & auto-fade speech bubble when silent
       const rawMouth = showcase === 't3_hack' ? 0.65 : currentMouthLevel();
@@ -1395,7 +1498,7 @@
       // Update Signal Core live state indicator & auto-hide Quick-Dock when idle
       const coreState = quickMicActive || currentState === 'listening'
         ? 'listening'
-        : currentState === 'thinking'
+        : currentState === 'thinking' || currentState === 'streaming'
           ? 'thinking'
           : talking
             ? 'speaking'
@@ -1408,7 +1511,7 @@
         pushHitRects(true);
       }
 
-      if (bubbleHideAt > 0 && !talking && performance.now() > bubbleHideAt && currentState !== 'listening' && currentState !== 'thinking') {
+      if (bubbleHideAt > 0 && !talking && performance.now() > bubbleHideAt && currentState !== 'listening' && currentState !== 'thinking' && currentState !== 'streaming') {
         bubbleEl.classList.remove('visible');
         bubbleHideAt = 0;
       }
