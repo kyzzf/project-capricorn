@@ -25,11 +25,15 @@ class CapriOrchestrator:
         t3_bridge: Any | None = None,
         default_project: str | None = None,
         engrams_provider: Any | None = None,
+        kev_risk_classifier: Any | None = None,
+        kev_soulkiller_triager: Any | None = None,
     ):
         self.store = store
         self.t3 = t3_bridge
         self.default_project = default_project or "."
         self._engrams_provider = engrams_provider
+        self._kev_risk_classifier = kev_risk_classifier
+        self._kev_soulkiller_triager = kev_soulkiller_triager
 
     def _get_engrams(self) -> list[dict[str, Any]]:
         if callable(self._engrams_provider):
@@ -52,6 +56,13 @@ class CapriOrchestrator:
         engrams = self._get_engrams()
         routing = extract_agent_routing_hints(objective)
 
+        kev_triage = None
+        if callable(self._kev_soulkiller_triager):
+            try:
+                kev_triage = self._kev_soulkiller_triager(objective, relevant, engrams)
+            except Exception:
+                kev_triage = None
+
         result = synthesize(
             request=objective,
             engrams=engrams,
@@ -59,6 +70,8 @@ class CapriOrchestrator:
             project_path=target_project,
             force_mode=force_mode,
             ask_before_architecture=ask_before_architecture,
+            kev_triage=kev_triage,
+            semantic_risk_classifier=self._kev_risk_classifier,
         )
 
         task_id = f"task:{uuid.uuid4().hex[:10]}"
@@ -190,6 +203,7 @@ class CapriOrchestrator:
             estimated_tokens=int(task.get("estimated_tokens", 2000)),
             active_executions=active_count,
             explicit_user_dispatch=explicit_user_dispatch,
+            semantic_risk_classifier=self._kev_risk_classifier,
         )
 
         if verdict.outcome != "allowed":

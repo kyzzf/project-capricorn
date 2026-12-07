@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from capri import asr, fast_replies, llm, tts, vision, voice_cache
+from capri import asr, fast_replies, kev_engine, llm, tts, vision, voice_cache
 from capri.config import load_config, resolve_path, update_config_files
 from capri.core.blackwall import classify_action_risk
 from capri.core.commands import parse_command
@@ -47,6 +47,10 @@ class CapriCompanion:
             t3_bridge=self.t3,
             default_project=cfg.get("t3", {}).get("default_project", "."),
             engrams_provider=self.kits.list_engrams,
+            kev_risk_classifier=lambda txt: kev_engine.assess_blackwall_risk(txt, self.cfg, allow_lazy_load=False)[:2],
+            kev_soulkiller_triager=lambda obj, mems, engs: kev_engine.triage_soulkiller_task(
+                obj, mems, engs, self.cfg, allow_lazy_load=False
+            ),
         )
 
         self._state_lock = threading.RLock()
@@ -107,6 +111,7 @@ class CapriCompanion:
             "i18n": self.i18n,
             "trigger_animation": self.trigger_animation,
             "speak": lambda txt, mood="happy", anim=None: self.speak_line(txt, mood=mood, animation=anim),
+            "decide": lambda state, questions: kev_engine.decide(state, questions, self.cfg, purpose="kit_script", allow_lazy_load=True),
         }
 
     def set_speech_callback(self, callback: Any) -> None:
@@ -187,6 +192,7 @@ class CapriCompanion:
             },
             "asr": asr.check(self.cfg, eager_load=eager_asr),
             "llm": llm.check(self.cfg),
+            "kev": kev_engine.check(self.cfg),
             "tts": tts.check(self.cfg),
             "t3": self.t3.status(),
         }
@@ -267,8 +273,15 @@ class CapriCompanion:
                 "roaming_enabled": bool(self.cfg.get("animations", {}).get("roaming", {}).get("enabled", False)),
                 "roaming_interval": int(self.cfg.get("animations", {}).get("roaming", {}).get("interval_seconds", 120)),
                 "vision_enabled": bool(self.cfg.get("vision", {}).get("enabled", True)),
+                "kev_mode": kev_engine.get_kev_cfg(self.cfg).get("mode", "auto"),
+                "kev_model": kev_engine.get_kev_cfg(self.cfg).get("model", "jaredpalmer/kev-0.8b"),
+                "kev_server_url": kev_engine.get_kev_cfg(self.cfg).get("server_url", ""),
+                "kev_router_enabled": bool(kev_engine.get_kev_cfg(self.cfg).get("router_enabled", True)),
+                "kev_blackwall_enabled": bool(kev_engine.get_kev_cfg(self.cfg).get("blackwall_enabled", True)),
+                "kev_soulkiller_enabled": bool(kev_engine.get_kev_cfg(self.cfg).get("soulkiller_enabled", True)),
                 "scale": float(self.cfg.get("character", {}).get("appearance", {}).get("scale", 1.0)),
             },
+            "kev": kev_engine.status_summary(self.cfg),
             "resources": {
                 "rss_mb": self._process_rss_mb(),
             },
@@ -340,29 +353,66 @@ class CapriCompanion:
         else:
             parsed = parse_command(text)
             fast_hit = None
-            if (
-                parsed.kind == "chat"
-                and not force_vision
-                and not vision.needs_screen_vision(text, self.cfg, force=False)
-            ):
+            kev_triage: dict[str, Any] | None = None
+            regex_vision = vision.needs_screen_vision(text, self.cfg, force=False)
+            if parsed.kind == "chat" and not force_vision and not regex_vision:
                 fast_hit = fast_replies.match_fast_reply(
                     text,
                     self.i18n,
                     user_name=user,
                     enabled=bool(self.cfg.get("fast_replies_enabled", True)),
                 )
+            # Single-pass Kev System One triage (only when already warm / HTTP ready — never stalls chat!)
+            if parsed.kind == "chat" and fast_hit is None and kev_engine.is_ready(self.cfg):
+                short_standalone = (not text.startswith("/")) and len(text) <= 64 and len(text.split()) <= 10
+                vcfg = self.cfg.get("vision", {})
+                allow_kev_vision = bool(vcfg.get("enabled", True) and vcfg.get("auto_detect", True) and not force_vision and not regex_vision)
+                kev_triage = kev_engine.triage_user_message(
+                    text,
+                    self.cfg,
+                    include_fast_intent=bool(short_standalone and self.cfg.get("fast_replies_enabled", True) and not force_vision and not regex_vision),
+                    allow_vision=allow_kev_vision,
+                    allow_lazy_load=False,
+                )
+                if kev_triage and kev_triage.get("fast_category"):
+                    cat = str(kev_triage["fast_category"])
+                    line = self.i18n.t(f"fast_replies.{cat}", user_name=user)
+                    if line and line != f"fast_replies.{cat}":
+                        fmood, fanim = kev_triage.get("fast_meta") or ("happy", "wave")
+                        fast_hit = {
+                            "category": cat,
+                            "reply": line,
+                            "mood": fmood,
+                            "animation": fanim,
+                            "state": "completed",
+                            "source": f"fast:kev:{cat}",
+                            "data": {"kev_triage": kev_triage},
+                        }
+                if kev_triage and kev_triage.get("should_remember"):
+                    self.store.upsert_memory(
+                        tier="user",
+                        key=f"kev:{text[:36]}",
+                        content=text,
+                        tags=["kev-auto"],
+                        source="kev",
+                    )
+                    self.store.record_audit("kev.memory", "saved", f"Kev auto-saved Mikoshi note (p={kev_triage.get('remember_prob', 0):.2f})")
+
             if fast_hit is not None:
                 outcome = fast_hit
             else:
-                self.set_avatar_state("thinking", mood="thinking", subtitle=self.i18n.t("ui.thinking"), animation="thinking")
+                think_mood = (kev_triage.get("avatar_mood") if kev_triage else None) or "thinking"
+                think_anim = (kev_triage.get("avatar_anim") if kev_triage else None) or "thinking"
+                self.set_avatar_state("thinking", mood=think_mood, subtitle=self.i18n.t("ui.thinking"), animation=think_anim)
                 try:
                     outcome = self._execute_parsed(
                         parsed,
                         text,
-                        force_vision=force_vision,
+                        force_vision=force_vision or bool(kev_triage and kev_triage.get("needs_vision")),
                         enable_streaming=async_tts,
                         speak_early=(speak_reply and async_tts and not self.cfg.get("tts_muted", False)),
                         spoken_prefix_out=already_spoken_prefix,
+                        kev_triage=kev_triage,
                     )
                 except Exception as exc:
                     err_reply = self.i18n.t("replies.generic_error", error=str(exc))
@@ -450,8 +500,12 @@ class CapriCompanion:
             prompt = action_spec.get("arg", "").strip()
             if not prompt:
                 return {"ok": False, "error": self.i18n.t("replies.t3_start_prompt")}
-            risk_cat, risk_reason = classify_action_risk(prompt)
+            risk_cat, risk_reason = classify_action_risk(
+                prompt,
+                semantic_classifier=lambda txt: kev_engine.assess_blackwall_risk(txt, self.cfg, allow_lazy_load=False)[:2],
+            )
             if risk_cat != "none":
+                self.store.record_audit("blackwall.risk", "requires_approval", f"{risk_cat}: {risk_reason}")
                 created = self.orchestrator.create_task(prompt)
                 return {"ok": False, "queued_for_approval": True, "error": risk_reason, "task": created["task"]}
             self.set_avatar_state("dispatching", mood="mischievous", animation="t3_hack")
@@ -479,6 +533,7 @@ class CapriCompanion:
         enable_streaming: bool = False,
         speak_early: bool = False,
         spoken_prefix_out: list[str] | None = None,
+        kev_triage: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         kind = parsed.kind
         user = self.cfg.get("user_name", "Maxi")
@@ -715,5 +770,5 @@ class CapriCompanion:
             "state": state,
             "source": res["provider"],
             "vision_used": screenshot_path is not None,
-            "data": {**res, "t3_result": t3_result},
+            "data": {**res, "t3_result": t3_result, "kev_triage": kev_triage},
         }

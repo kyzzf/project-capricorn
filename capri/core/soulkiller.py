@@ -273,18 +273,67 @@ def synthesize(
     force_mode: str | None = None,
     ask_before_architecture: bool = False,
     user_decisions: list[dict[str, str]] | None = None,
+    kev_triage: dict[str, Any] | None = None,
+    semantic_risk_classifier: Any | None = None,
 ) -> dict[str, Any]:
     assessment = assess_complexity(request)
+    if kev_triage and kev_triage.get("ok"):
+        # Blend heuristic floor with calibrated Kev complexity assessment
+        kev_score = int(kev_triage.get("complexity_score", assessment["complexity_score"]))
+        assessment["complexity_score"] = round(0.45 * assessment["complexity_score"] + 0.55 * kev_score)
+        order = ("REFLEX", "SYNTHESIS", "CONVERGENCE", "COUNCIL")
+        h_idx = order.index(assessment["recommended_mode"]) if assessment["recommended_mode"] in order else 1
+        k_mode = str(kev_triage.get("recommended_mode") or assessment["recommended_mode"])
+        k_idx = order.index(k_mode) if k_mode in order else h_idx
+        assessment["recommended_mode"] = order[max(h_idx, k_idx)] if kev_triage.get("complexity_confidence", 0.0) >= 0.35 else assessment["recommended_mode"]
+        assessment["reasons"].append(
+            f"Kev System One ({kev_triage.get('model')}, {kev_triage.get('latency_ms')}ms): "
+            f"mode={k_mode}, lead={kev_triage.get('lead_engram') or 'auto'}"
+        )
+
     mode = force_mode or assessment["recommended_mode"]
-    risk_cat, risk_reason = classify_action_risk(request)
+    risk_cat, risk_reason = classify_action_risk(request, semantic_classifier=semantic_risk_classifier)
     decisions_given = user_decisions or []
     clarifications = (
         []
         if decisions_given
         else detect_clarifications(request, memories, ask_before_architecture=ask_before_architecture)
     )
+    if (
+        not decisions_given
+        and not clarifications
+        and kev_triage
+        and kev_triage.get("ok")
+        and kev_triage.get("needs_clarification")
+    ):
+        clarifications.append({
+            "question": "Kev flagged underspecified requirements — which direction should CAPRI prioritize?",
+            "context": f"Kev System One clarification probability: {kev_triage.get('clarification_prob', 0):.2f}.",
+            "options": [
+                {
+                    "id": "minimal-vertical-slice",
+                    "label": "Minimal vertical slice (Recommended)",
+                    "description": "Implement the leanest complete solution using existing conventions.",
+                    "trade_off": "Fastest delivery, avoids speculative abstractions.",
+                    "recommended": True,
+                },
+                {
+                    "id": "full-architecture",
+                    "label": "Full modular design with extensibility",
+                    "description": "Design explicit interfaces and full coverage up front.",
+                    "trade_off": "Larger upfront change, cleaner long-term extension.",
+                    "recommended": False,
+                },
+            ],
+        })
 
     selected = select_relevant_engrams(engrams, request, mode)
+    if kev_triage and kev_triage.get("ok") and kev_triage.get("lead_engram") and mode != "REFLEX":
+        lead_id = str(kev_triage["lead_engram"])
+        if not any(e["id"] == lead_id for e in selected):
+            lead_obj = next((e for e in engrams if e.get("enabled", True) and e["id"] == lead_id), None)
+            if lead_obj is not None:
+                selected = [lead_obj] + (selected[:-1] if selected else [])
     perspectives = [_evaluate_perspective(e, request, risk_cat, bool(clarifications)) for e in selected]
     strong_objection = next((p for p in perspectives if p["stance"] == "object" and p["confidence"] >= 0.85), None)
     risks = [p["risk"] for p in perspectives if p.get("risk")]
@@ -314,6 +363,7 @@ def synthesize(
         ),
         "risks": risks,
         "estimated_tokens": est_synth,
+        "kev_triage": kev_triage if (kev_triage and kev_triage.get("ok")) else None,
         "synthesized_at": utc_now_iso(),
     }
 

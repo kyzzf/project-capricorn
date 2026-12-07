@@ -54,6 +54,10 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
 
     if (activeTab === 'chat') {
       const cs = state.config_summary || {};
+      const kev = state.kev || {};
+      const kevShort = kev.backend && kev.backend !== 'off'
+        ? ` · Kev: ${String(kev.model || '').split('/').pop()} (${kev.ready ? (kev.last_latency_ms ? `${kev.last_latency_ms}ms` : kev.device || kev.backend) : kev.prewarm_state || 'idle'})`
+        : '';
       const rssMb = state.resources?.rss_mb;
       const t3Label = state.t3_available ? tr('ui.t3_connected') : tr('ui.t3_offline');
       const msgs = (state.messages || []).slice(-18).map((m) =>
@@ -63,7 +67,7 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
       bodyEl.innerHTML = `
         <div class="card">
           <h4>${esc(tr('ui.chat_tab.quick_title'))}</h4>
-          <div class="meta">${esc(tr('ui.chat_tab.runtime_fmt', { provider: cs.llm_provider, model: cs.model, tts: cs.tts_muted ? `${cs.tts} (muted)` : cs.tts, kit_count: (state.kits || []).length, t3_state: t3Label }))}${cs.communication_style ? ` · Style: ${esc(cs.communication_style)}` : ''}${rssMb ? ` · RAM: ${esc(rssMb)} MB` : ''}</div>
+          <div class="meta">${esc(tr('ui.chat_tab.runtime_fmt', { provider: cs.llm_provider, model: cs.model, tts: cs.tts_muted ? `${cs.tts} (muted)` : cs.tts, kit_count: (state.kits || []).length, t3_state: t3Label }))}${kevShort}${cs.communication_style ? ` · Style: ${esc(cs.communication_style)}` : ''}${rssMb ? ` · RAM: ${esc(rssMb)} MB` : ''}</div>
           <div class="row">
             <button class="btn-sm ${micRecording ? 'danger' : ''}" id="c-mic">${esc(micRecording ? tr('ui.chat_tab.stop_btn') : tr('ui.chat_tab.voice_btn'))}</button>
             <button class="btn-sm" id="c-tp">⚡ Teleport</button>
@@ -413,6 +417,10 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
 
     if (activeTab === 'blackwall') {
       const p = state.policy;
+      const kev = state.kev || {};
+      const kevRecents = (kev.recent || []).map((d) =>
+        `<div class="meta">[${esc(d.purpose)} · ${esc(d.latency_ms)}ms] ${esc(d.summary)}</div>`
+      ).join('') || `<div class="meta">${esc(tr('ui.blackwall_tab.kev_empty'))}</div>`;
       bodyEl.innerHTML = `
         <div class="card">
           <h4>${esc(tr('ui.blackwall_tab.title'))}</h4>
@@ -426,6 +434,11 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
               ${esc(p.global_paused ? tr('ui.blackwall_tab.resume_btn') : tr('ui.blackwall_tab.pause_btn'))}
             </button>
           </div>
+        </div>
+        <div class="card">
+          <h4>${esc(tr('ui.blackwall_tab.kev_title'))}</h4>
+          <div class="meta">Backend: ${esc(kev.backend || 'off')} · Model: ${esc(kev.model || 'none')} · Device: ${esc(kev.device || '-')} · State: ${esc(kev.ready ? 'ready' : (kev.prewarm_state || 'idle'))} · Decisions: ${esc(kev.decisions_run ?? 0)}${kev.last_latency_ms ? ` · Last: ${esc(kev.last_latency_ms)}ms` : ''}</div>
+          <div style="margin-top:6px">${kevRecents}</div>
         </div>
         <div class="card">
           <h4>${esc(tr('ui.blackwall_tab.audit_title'))}</h4>
@@ -466,6 +479,21 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
       const hasCurBrain = brains.some((b) => b.val === curBrain);
       const curFb = cs.llm_fallback_provider ? `${cs.llm_fallback_provider}:${cs.llm_fallback_model || ''}` : 'none:';
       const hasCurFb = fallbackBrains.some((b) => b.val === curFb);
+      const kevModes = [
+        { val: 'auto', label: 'Auto (HTTP if URL set, else local GPU/CPU)' },
+        { val: 'local', label: 'Local in-process (jaredpalmer/kev)' },
+        { val: 'http', label: 'Remote / kev.serve HTTP (/v1/systemone)' },
+        { val: 'off', label: 'Off (regex & heuristics only)' },
+      ];
+      const kevModels = [
+        { val: 'jaredpalmer/kev-0.8b', label: 'Kev-0.8B (fits alongside voice on 10 GB GPU)' },
+        { val: 'jaredpalmer/kev-4b', label: 'Kev-4B (higher accuracy · 8+ GB GPU or remote)' },
+        { val: 'jaredpalmer/kev-9b', label: 'Kev-9B (17+ GB GPU or remote)' },
+        { val: 'jaredpalmer/kev-27b', label: 'Kev-27B (remote 80 GB GPU / Modal)' },
+        { val: 'kev-latest', label: 'kev-latest (remote kev.serve default)' },
+      ];
+      const curKevModel = cs.kev_model || 'jaredpalmer/kev-0.8b';
+      const hasCurKevModel = kevModels.some((m) => m.val === curKevModel);
       const poses = ['idle_sit', 'idle_stand', 'walk_in', 'happy_hop', 'wave', 'headpat', 'mischievous_grin', 'glitch_eyes', 't3_hack', 'thinking', 'annoyed', 'sleepy'];
 
       bodyEl.innerHTML = `
@@ -499,6 +527,26 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
             ${hasCurFb ? '' : `<option value="${esc(curFb)}" selected>${esc(curFb)}</option>`}
             ${fallbackBrains.map((b) => `<option value="${esc(b.val)}" ${b.val === curFb ? 'selected' : ''}>${esc(b.label)}</option>`).join('')}
           </select>
+          <div class="meta" style="margin-top:8px">${esc(tr('ui.settings_tab.kev_mode_label'))}</div>
+          <select class="field" id="s-kev-mode">
+            ${kevModes.map((m) => `<option value="${esc(m.val)}" ${m.val === (cs.kev_mode || 'auto') ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
+          </select>
+          <div class="meta" style="margin-top:8px">${esc(tr('ui.settings_tab.kev_model_label'))}</div>
+          <select class="field" id="s-kev-model">
+            ${hasCurKevModel ? '' : `<option value="${esc(curKevModel)}" selected>${esc(curKevModel)}</option>`}
+            ${kevModels.map((m) => `<option value="${esc(m.val)}" ${m.val === curKevModel ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
+          </select>
+          <div class="meta" style="margin-top:6px">${esc(tr('ui.settings_tab.kev_server_label'))}</div>
+          <input class="field" id="s-kev-url" value="${esc(cs.kev_server_url || '')}" placeholder="http://127.0.0.1:8009" />
+          <div class="row" style="margin-top:6px">
+            <label class="meta"><input type="checkbox" id="s-kev-router" ${cs.kev_router_enabled !== false ? 'checked' : ''} /> ${esc(tr('ui.settings_tab.kev_router_label'))}</label>
+          </div>
+          <div class="row" style="margin-top:6px">
+            <label class="meta"><input type="checkbox" id="s-kev-blackwall" ${cs.kev_blackwall_enabled !== false ? 'checked' : ''} /> ${esc(tr('ui.settings_tab.kev_blackwall_label'))}</label>
+          </div>
+          <div class="row" style="margin-top:6px">
+            <label class="meta"><input type="checkbox" id="s-kev-soulkiller" ${cs.kev_soulkiller_enabled !== false ? 'checked' : ''} /> ${esc(tr('ui.settings_tab.kev_soulkiller_label'))}</label>
+          </div>
           <div class="row" style="margin-top:8px">
             <label class="meta"><input type="checkbox" id="s-fast-replies" ${cs.fast_replies_enabled !== false ? 'checked' : ''} /> ${esc(tr('ui.settings_tab.fast_replies_label'))}</label>
           </div>
@@ -554,6 +602,14 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
                 thinking_voice_enabled: bodyEl.querySelector('#s-thinking-voice').checked,
               },
               vision: { enabled: bodyEl.querySelector('#s-vision').checked },
+              kev: {
+                mode: bodyEl.querySelector('#s-kev-mode').value,
+                model: bodyEl.querySelector('#s-kev-model').value,
+                server_url: bodyEl.querySelector('#s-kev-url').value.trim(),
+                router_enabled: bodyEl.querySelector('#s-kev-router').checked,
+                blackwall_enabled: bodyEl.querySelector('#s-kev-blackwall').checked,
+                soulkiller_enabled: bodyEl.querySelector('#s-kev-soulkiller').checked,
+              },
               viewer: { speech_fade_seconds: parseFloat(bodyEl.querySelector('#s-fade').value) || 5.5 },
             },
             character: {

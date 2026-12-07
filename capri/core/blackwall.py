@@ -41,7 +41,11 @@ class BlackwallDecision:
     risk_category: str  # "none" | "destructive" | "security" | "external" | "budget" | "policy"
 
 
-def classify_action_risk(text: str) -> tuple[str, str | None]:
+def classify_action_risk(
+    text: str,
+    *,
+    semantic_classifier: Any | None = None,
+) -> tuple[str, str | None]:
     for pattern in _DESTRUCTIVE_PATTERNS:
         if pattern.search(text):
             return ("destructive", "Detected potentially destructive operation requiring explicit user authorization.")
@@ -51,6 +55,13 @@ def classify_action_risk(text: str) -> tuple[str, str | None]:
     for pattern in _EXTERNAL_PATTERNS:
         if pattern.search(text):
             return ("external", "Detected production deployment or external side-effect requiring explicit approval.")
+    if callable(semantic_classifier):
+        try:
+            res = semantic_classifier(text)
+            if isinstance(res, tuple) and len(res) >= 2 and res[0] != "none":
+                return (str(res[0]), res[1])
+        except Exception:
+            pass
     return ("none", None)
 
 
@@ -64,6 +75,7 @@ def evaluate_dispatch_permission(
     active_executions: int,
     loop_depth: int = 0,
     explicit_user_dispatch: bool = False,
+    semantic_risk_classifier: Any | None = None,
 ) -> BlackwallDecision:
     if policy.get("global_paused"):
         return BlackwallDecision(
@@ -114,7 +126,7 @@ def evaluate_dispatch_permission(
             risk_category="budget",
         )
 
-    risk_category, risk_reason = classify_action_risk(task_text)
+    risk_category, risk_reason = classify_action_risk(task_text, semantic_classifier=semantic_risk_classifier)
     if (
         (risk_category == "destructive" and policy.get("require_approval_for_destructive", True))
         or risk_category == "security"

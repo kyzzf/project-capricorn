@@ -14,7 +14,7 @@ import threading
 import time
 import webbrowser
 
-from capri import asr, tts
+from capri import asr, kev_engine, tts
 from capri.companion import CapriCompanion
 from capri.config import load_config
 from capri.overlay import launch_overlay
@@ -38,6 +38,7 @@ def main() -> None:
     parser.add_argument("--asr", choices=["local", "groq", "none"], help="Override STT backend")
     parser.add_argument("--tts", choices=["chatterbox", "kokoro", "system", "sovits", "edge"], help="Override TTS backend")
     parser.add_argument("--llm", choices=["claude_cli", "agy_cli", "ollama", "openai_compat", "t3", "deterministic"], help="Override LLM")
+    parser.add_argument("--kev", choices=["auto", "local", "http", "off"], help="Override Kev System One decision engine mode")
     parser.add_argument("--model", help="Override model name (e.g. haiku, qwen2.5:3b)")
     parser.add_argument("--lang", help="Override locale (e.g. en, sv)")
     parser.add_argument("--port", type=int, help="Override local server port (default 8080)")
@@ -56,6 +57,8 @@ def main() -> None:
         cfg["tts"] = args.tts
     if args.llm:
         cfg["llm_provider"] = args.llm
+    if args.kev:
+        cfg.setdefault("kev", {})["mode"] = args.kev
     if args.model:
         cfg["model"] = args.model
     if args.lang:
@@ -80,6 +83,7 @@ def main() -> None:
     print(f"[capri] Ready on {url} (mode={mode}, brain={cfg['llm_provider']}/{cfg['model']}, locale={companion.i18n.locale})")
     if mode in ("desktop", "web"):
         tts.prewarm_async(cfg)
+        kev_engine.prewarm_async(cfg, delay_seconds=1.5)
 
     if mode == "desktop":
         if not args.no_greeting:

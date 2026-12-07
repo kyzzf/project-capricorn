@@ -62,6 +62,8 @@ def load_config(config_dir: Path | str | None = None) -> dict[str, Any]:
         app.setdefault("t3", {})["base_dir"] = os.getenv("T3CODE_HOME", "")
     if os.getenv("CAPRI_T3_PROJECT"):
         app.setdefault("t3", {})["default_project"] = os.getenv("CAPRI_T3_PROJECT", "")
+    if os.getenv("KEV_BASE_URL") and not app.get("kev", {}).get("server_url"):
+        app.setdefault("kev", {})["server_url"] = os.getenv("KEV_BASE_URL", "").rstrip("/")
 
     brain = app.get("brain", {})
     asr_cfg = app.get("asr", {})
@@ -116,6 +118,7 @@ def load_config(config_dir: Path | str | None = None) -> dict[str, Any]:
         "sovits": tts_cfg.get("sovits", {}),
         "viewer": app.get("viewer", {}),
         "vision": app.get("vision", {"enabled": True, "auto_detect": True, "max_width": 1280, "jpeg_quality": 80}),
+        "kev": app.get("kev", {}),
         "overlay": app.get("overlay", {}),
         "kits": app.get("kits", {}),
         "t3": app.get("t3", {}),

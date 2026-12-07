@@ -87,6 +87,28 @@ vision:
   auto_detect: true
   max_width: 1280
   jpeg_quality: 80
+kev:
+  mode: auto
+  model: jaredpalmer/kev-0.8b
+  device: auto
+  dtype: bf16
+  cache_dir: models/kev
+  auto_download: true
+  server_url: ''
+  api_key_env: KEV_API_KEY
+  timeout: 4.0
+  router_enabled: true
+  blackwall_enabled: true
+  soulkiller_enabled: true
+  auto_memory: false
+  thresholds:
+    vision: 0.58
+    fast_reply: 0.60
+    risk: 0.55
+    risk_approval: 0.55
+    risk_direct: 0.64
+    memory: 0.80
+    clarification: 0.68
 viewer:
   host: 127.0.0.1
   port: 8080

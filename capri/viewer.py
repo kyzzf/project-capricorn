@@ -18,6 +18,7 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
+from capri import kev_engine
 from capri.companion import CapriCompanion
 from capri.config import ROOT, resolve_path
 
@@ -246,12 +247,14 @@ def _make_handler(viewer: ViewerServer):
             length = int(self.headers.get("Content-Length", "0") or "0")
             return self.rfile.read(length) if length > 0 else b""
 
-        def _send_json(self, payload: Any, status: int = 200) -> None:
+        def _send_json(self, payload: Any, status: int = 200, extra_headers: dict[str, str] | None = None) -> None:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            for k, v in (extra_headers or {}).items():
+                self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
 
@@ -291,6 +294,16 @@ def _make_handler(viewer: ViewerServer):
 
             if path == "/api/diagnostics":
                 return self._send_json(viewer.companion.diagnostics(eager_asr=False))
+
+            if path == "/api/kev/status":
+                return self._send_json({
+                    "ok": True,
+                    **kev_engine.status_summary(viewer.companion.cfg),
+                    "check": kev_engine.check(viewer.companion.cfg),
+                })
+
+            if path == "/v1/models":
+                return self._send_json(kev_engine.models_payload(viewer.companion.cfg))
 
             if path == "/api/kits":
                 return self._send_json({"ok": True, "kits": viewer.companion.kits.list_kits()})
@@ -381,7 +394,36 @@ def _make_handler(viewer: ViewerServer):
 
                 if path == "/api/config":
                     viewer.companion.reload_config(body)
+                    kev_engine.prewarm_async(viewer.companion.cfg)
                     return self._send_json({"ok": True, "state": viewer.companion.snapshot()})
+
+                if path in ("/v1/systemone", "/api/kev/decide"):
+                    state_in = body.get("state")
+                    questions = body.get("questions")
+                    if state_in is None or not isinstance(questions, dict) or not questions:
+                        return self._send_json(
+                            {"ok": False, "error": "Both `state` and a non-empty `questions` dict are required."},
+                            status=422,
+                        )
+                    res = kev_engine.decide(
+                        state_in,
+                        questions,
+                        viewer.companion.cfg,
+                        purpose="api_systemone" if path == "/v1/systemone" else "console_decide",
+                        allow_lazy_load=True,
+                    )
+                    if not res.get("ok"):
+                        return self._send_json(res, status=503)
+                    if path == "/v1/systemone":
+                        payload = {
+                            "model": res.get("model"),
+                            "answers": res.get("answers"),
+                            "usage": res.get("usage", {}),
+                            "latency_ms": res.get("latency_ms"),
+                        }
+                        hdrs = {"x-typesafe-request-id": str(res.get("request_id", ""))} if res.get("request_id") else None
+                        return self._send_json(payload, extra_headers=hdrs)
+                    return self._send_json(res)
 
                 # ── Kit Creation & Modular Pack Dev Menu API ────
                 if path == "/api/kits/create":
