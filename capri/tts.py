@@ -234,6 +234,26 @@ def _ensure_chatterbox(cfg: dict[str, Any]):
 
 def check(cfg: dict[str, Any]) -> dict[str, Any]:
     backend = str(cfg.get("tts", "kokoro")).lower()
+    if backend == "colab":
+        from capri.colab_bridge import get_colab_bridge
+
+        bridge = get_colab_bridge(cfg)
+        if not bridge.is_available():
+            return {
+                "ok": False,
+                "backend": "colab",
+                "ready": False,
+                "detail": f"Colab CLI unavailable or disabled; will fall back to {cfg.get('tts_fallback', 'kokoro')}.",
+            }
+        accel = bridge.tpu or (bridge.gpu if bridge.gpu.lower() != "none" else "CPU")
+        state_lbl = "active" if bridge.is_session_active() else "auto-start on demand"
+        return {
+            "ok": True,
+            "backend": "colab",
+            "ready": bridge.is_session_active(),
+            "detail": f"Google Colab GPU Chatterbox Turbo ({accel}, {state_lbl}; fallback: {cfg.get('tts_fallback', 'kokoro')})",
+        }
+
     if backend == "chatterbox":
         ccfg = cfg.get("chatterbox", {})
         model_dir = resolve_path(ccfg.get("model_dir", "models/chatterbox/turbo"))
@@ -374,6 +394,16 @@ def _sanitize_for_speech(text: str) -> str:
 
 
 def _render_backend(backend: str, text: str, cfg: dict[str, Any], target: Path) -> float:
+    if backend == "colab":
+        from capri.colab_bridge import get_colab_bridge
+
+        bridge = get_colab_bridge(cfg)
+        res = bridge.synthesize_tts(text, cfg)
+        if not res.get("ok") or not res.get("wav_bytes"):
+            raise RuntimeError(res.get("error") or "Colab GPU TTS failed")
+        target.write_bytes(res["wav_bytes"])
+        return float(res.get("duration") or sf.info(target).duration)
+
     if backend == "chatterbox":
         ccfg = cfg.get("chatterbox", {})
         with _chatterbox_lock:

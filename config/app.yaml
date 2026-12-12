@@ -1,5 +1,24 @@
 language: en
 fallback_language: en
+compute_backend: colab
+colab:
+  enabled: true
+  binary: colab
+  auth: oauth2
+  config_path: ''
+  session_name: capri-gpu
+  gpu: L4
+  tpu: ''
+  high_mem: false
+  auto_start: true
+  stop_on_exit: true
+  timeout: 180
+  cooldown_seconds: 120
+  offload:
+    tts: true
+    kev: true
+    asr: true
+    whisper_model: large-v3-turbo
 paths:
   db: data/capri.sqlite
   engrams_dir: engrams
@@ -33,7 +52,7 @@ brain:
     api_key_env: CAPRI_LLM_API_KEY
     timeout: 90
 asr:
-  backend: local
+  backend: colab
   sample_rate: 16000
   whisper:
     model: base.en
@@ -42,7 +61,7 @@ asr:
     vad_silence_seconds: 1.2
     vad_threshold: 0.018
 tts:
-  backend: chatterbox
+  backend: colab
   fallback: kokoro
   muted: false
   voice_cache_dir: models/voice_cache
@@ -88,7 +107,7 @@ vision:
   max_width: 1280
   jpeg_quality: 80
 kev:
-  mode: auto
+  mode: colab
   model: jaredpalmer/kev-0.8b
   device: auto
   dtype: bf16

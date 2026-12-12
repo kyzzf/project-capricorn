@@ -30,7 +30,11 @@ def parse_command(raw_input: str) -> ParsedCommand:
     if not trimmed:
         return ParsedCommand(kind="chat", arg="")
 
-    # Explicit /capri or /t3 slash commands
+    # Explicit /colab, /capri or /t3 slash commands
+    if re.match(r"^/colab\b", trimmed, re.I):
+        rest = re.sub(r"^/colab\b", "", trimmed, flags=re.I).strip()
+        return _parse_colab_subcommand(rest)
+
     if re.match(r"^/t3\b", trimmed, re.I):
         rest = re.sub(r"^/t3\b", "", trimmed, flags=re.I).strip()
         return _parse_t3_subcommand(rest)
@@ -44,6 +48,8 @@ def parse_command(raw_input: str) -> ParsedCommand:
         arg = parts[1].strip() if len(parts) > 1 else ""
         if sub == "t3":
             return _parse_t3_subcommand(arg)
+        if sub == "colab":
+            return _parse_colab_subcommand(arg)
         mapping = {
             "status": "status",
             "queue": "queue",
@@ -115,6 +121,33 @@ def parse_command(raw_input: str) -> ParsedCommand:
 
     # Default: natural anime companion conversation!
     return ParsedCommand(kind="chat", arg=trimmed)
+
+
+def _parse_colab_subcommand(arg: str) -> ParsedCommand:
+    if not arg:
+        return ParsedCommand(kind="colab_status")
+    parts = arg.split(None, 1)
+    sub = parts[0].lower()
+    rest = parts[1].strip() if len(parts) > 1 else ""
+    if sub in ("status", "ping"):
+        return ParsedCommand(kind="colab_status", arg=rest)
+    if sub in ("start", "new", "boot", "up"):
+        return ParsedCommand(kind="colab_start", arg=rest)
+    if sub in ("stop", "down", "kill"):
+        return ParsedCommand(kind="colab_stop", arg=rest)
+    if sub in ("sessions", "list", "ls"):
+        return ParsedCommand(kind="colab_sessions")
+    if sub in ("usage", "quota", "units"):
+        return ParsedCommand(kind="colab_usage")
+    if sub in ("exec", "py", "eval"):
+        return ParsedCommand(kind="colab_exec", arg=rest)
+    if sub == "run":
+        return ParsedCommand(kind="colab_run", arg=rest)
+    if sub == "install":
+        return ParsedCommand(kind="colab_install", arg=rest)
+    if sub == "url":
+        return ParsedCommand(kind="colab_url")
+    return ParsedCommand(kind="colab_exec", arg=arg)
 
 
 def _parse_t3_subcommand(arg: str) -> ParsedCommand:

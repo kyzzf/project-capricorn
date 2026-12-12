@@ -64,6 +64,12 @@ def load_config(config_dir: Path | str | None = None) -> dict[str, Any]:
         app.setdefault("t3", {})["default_project"] = os.getenv("CAPRI_T3_PROJECT", "")
     if os.getenv("KEV_BASE_URL") and not app.get("kev", {}).get("server_url"):
         app.setdefault("kev", {})["server_url"] = os.getenv("KEV_BASE_URL", "").rstrip("/")
+    if os.getenv("CAPRI_COLAB_GPU"):
+        app.setdefault("colab", {})["gpu"] = os.getenv("CAPRI_COLAB_GPU", "").strip()
+    if os.getenv("CAPRI_COLAB_SESSION"):
+        app.setdefault("colab", {})["session_name"] = os.getenv("CAPRI_COLAB_SESSION", "").strip()
+    if os.getenv("CAPRI_COLAB_AUTH"):
+        app.setdefault("colab", {})["auth"] = os.getenv("CAPRI_COLAB_AUTH", "").strip().lower()
 
     brain = app.get("brain", {})
     asr_cfg = app.get("asr", {})
@@ -79,6 +85,8 @@ def load_config(config_dir: Path | str | None = None) -> dict[str, Any]:
         # Convenience top-level accessors derived directly from config/*.yaml
         "language": app.get("language", "en"),
         "fallback_language": app.get("fallback_language", "en"),
+        "compute_backend": str(app.get("compute_backend", "colab")).lower(),
+        "colab": app.get("colab", {}),
         "name": character.get("name", "Capri"),
         "user_name": character.get("user_name", "Maxi"),
         "avatar_mode": character.get("avatar_mode", "capri_3d"),

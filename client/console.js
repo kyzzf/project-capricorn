@@ -5,6 +5,7 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
   let activeTab = 'chat';
   let cachedT3Threads = null;
   let cachedT3Detail = null;
+  let cachedColabOut = '';
   let editingKit = null; // { kind, id, script }
   let micRecording = false;
   let mikoshiQuery = '';
@@ -29,7 +30,7 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
   function renderTabs() {
     titleEl.textContent = tr('ui.console_title');
     closeBtnEl.textContent = tr('ui.close');
-    const order = ['chat', 't3', 'kits', 'queue', 'mikoshi', 'blackwall', 'settings'];
+    const order = ['chat', 't3', 'colab', 'kits', 'queue', 'mikoshi', 'blackwall', 'settings'];
     tabsEl.innerHTML = order
       .map((id) => `<button class="tab-btn ${activeTab === id ? 'active' : ''}" data-tab="${id}">${esc(tr(`ui.tabs.${id}`))}</button>`)
       .join('');
@@ -58,6 +59,10 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
       const kevShort = kev.backend && kev.backend !== 'off'
         ? ` · Kev: ${String(kev.model || '').split('/').pop()} (${kev.ready ? (kev.last_latency_ms ? `${kev.last_latency_ms}ms` : kev.device || kev.backend) : kev.prewarm_state || 'idle'})`
         : '';
+      const colab = state.colab || {};
+      const colabShort = colab.enabled
+        ? ` · Colab: ${colab.tpu || colab.gpu || 'CPU'} (${colab.session_active ? 'active' : (colab.installed ? 'standby' : 'cli missing')})`
+        : '';
       const rssMb = state.resources?.rss_mb;
       const t3Label = state.t3_available ? tr('ui.t3_connected') : tr('ui.t3_offline');
       const msgs = (state.messages || []).slice(-18).map((m) =>
@@ -67,7 +72,7 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
       bodyEl.innerHTML = `
         <div class="card">
           <h4>${esc(tr('ui.chat_tab.quick_title'))}</h4>
-          <div class="meta">${esc(tr('ui.chat_tab.runtime_fmt', { provider: cs.llm_provider, model: cs.model, tts: cs.tts_muted ? `${cs.tts} (muted)` : cs.tts, kit_count: (state.kits || []).length, t3_state: t3Label }))}${kevShort}${cs.communication_style ? ` · Style: ${esc(cs.communication_style)}` : ''}${rssMb ? ` · RAM: ${esc(rssMb)} MB` : ''}</div>
+          <div class="meta">${esc(tr('ui.chat_tab.runtime_fmt', { provider: cs.llm_provider, model: cs.model, tts: cs.tts_muted ? `${cs.tts} (muted)` : cs.tts, kit_count: (state.kits || []).length, t3_state: t3Label }))}${colabShort}${kevShort}${cs.communication_style ? ` · Style: ${esc(cs.communication_style)}` : ''}${rssMb ? ` · RAM: ${esc(rssMb)} MB` : ''}</div>
           <div class="row">
             <button class="btn-sm ${micRecording ? 'danger' : ''}" id="c-mic">${esc(micRecording ? tr('ui.chat_tab.stop_btn') : tr('ui.chat_tab.voice_btn'))}</button>
             <button class="btn-sm" id="c-tp">⚡ Teleport</button>
@@ -180,6 +185,79 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
           render();
         };
       });
+      return;
+    }
+
+    if (activeTab === 'colab') {
+      const colab = state.colab || {};
+      const jobs = colab.recent_jobs || [];
+      const statusBadge = !colab.installed
+        ? 'CLI missing (`uv tool install google-colab-cli`)'
+        : !colab.enabled
+          ? 'Disabled (Local compute selected)'
+          : colab.session_active
+            ? `ACTIVE · ${colab.session_name} (${colab.tpu || colab.gpu || 'CPU'})`
+            : colab.cooldown_active
+              ? `COOLDOWN · ${colab.last_error || 'auth/network error'}`
+              : `STANDBY · ${colab.session_name} (${colab.tpu || colab.gpu || 'CPU'})`;
+      bodyEl.innerHTML = `
+        <div class="card">
+          <h4>${esc(tr('ui.colab_tab.title'))}</h4>
+          <div class="meta">${esc(tr('ui.colab_tab.subtitle'))}</div>
+          <div class="meta" style="margin-top:6px"><strong>Status:</strong> ${esc(statusBadge)}</div>
+          <div class="meta" style="margin-top:4px">${esc(tr('ui.colab_tab.auth_hint'))}</div>
+          <div class="row" style="margin-top:8px">
+            <button class="btn-sm" id="cb-start">${esc(tr('ui.colab_tab.start_btn'))}</button>
+            <button class="btn-sm danger" id="cb-stop">${esc(tr('ui.colab_tab.stop_btn'))}</button>
+            <button class="btn-sm" id="cb-restart">${esc(tr('ui.colab_tab.restart_btn'))}</button>
+            <button class="btn-sm" id="cb-usage">${esc(tr('ui.colab_tab.usage_btn'))}</button>
+            <button class="btn-sm" id="cb-sessions">${esc(tr('ui.colab_tab.sessions_btn'))}</button>
+            <button class="btn-sm" id="cb-url">${esc(tr('ui.colab_tab.url_btn'))}</button>
+          </div>
+        </div>
+        <div class="card">
+          <h4>${esc(tr('ui.colab_tab.exec_title'))}</h4>
+          <textarea class="field" id="cb-code" rows="4" placeholder="${esc(tr('ui.colab_tab.exec_placeholder'))}"></textarea>
+          <div class="row" style="margin-top:6px">
+            <button class="btn-sm" id="cb-exec">${esc(tr('ui.colab_tab.exec_btn'))}</button>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <input class="field" id="cb-pkgs" style="flex:1;margin-top:0" placeholder="${esc(tr('ui.colab_tab.install_placeholder'))}" />
+            <button class="btn-sm" id="cb-install">${esc(tr('ui.colab_tab.install_btn'))}</button>
+          </div>
+        </div>
+        ${cachedColabOut ? `<div class="card"><h4>${esc(tr('ui.colab_tab.output_title'))}</h4><pre style="white-space:pre-wrap;font-size:11px;margin:0">${esc(cachedColabOut)}</pre></div>` : ''}
+        <div class="card">
+          <h4>${esc(tr('ui.colab_tab.jobs_title'))}</h4>
+          ${jobs.map((j) => `<div class="meta">${j.ok ? '✓' : '✗'} <strong>${esc(j.kind)}</strong> (${esc(j.latency_ms)} ms) — ${esc(j.detail)}</div>`).join('') || `<div class="meta">${esc(tr('ui.colab_tab.jobs_empty'))}</div>`}
+        </div>
+      `;
+      const runApi = async (url, opts = {}) => {
+        cachedColabOut = 'Running...';
+        render();
+        const r = await (await fetch(url, opts)).json();
+        cachedColabOut = r.ok
+          ? (r.stdout || r.raw || r.url || JSON.stringify(r, null, 2))
+          : `Error: ${r.error || 'unknown error'}`;
+        await refreshState();
+        render();
+      };
+      bodyEl.querySelector('#cb-start').onclick = () => runApi('/api/colab/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      bodyEl.querySelector('#cb-stop').onclick = () => runApi('/api/colab/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      bodyEl.querySelector('#cb-restart').onclick = () => runApi('/api/colab/restart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      bodyEl.querySelector('#cb-usage').onclick = () => runApi('/api/colab/usage');
+      bodyEl.querySelector('#cb-sessions').onclick = () => runApi('/api/colab/sessions');
+      bodyEl.querySelector('#cb-url').onclick = () => runApi('/api/colab/url', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      bodyEl.querySelector('#cb-exec').onclick = () => {
+        const code = bodyEl.querySelector('#cb-code').value.trim();
+        if (!code) return;
+        runApi('/api/colab/exec', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+      };
+      bodyEl.querySelector('#cb-install').onclick = () => {
+        const packages = bodyEl.querySelector('#cb-pkgs').value.trim();
+        if (!packages) return;
+        runApi('/api/colab/install', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ packages }) });
+      };
       return;
     }
 
@@ -479,8 +557,23 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
       const hasCurBrain = brains.some((b) => b.val === curBrain);
       const curFb = cs.llm_fallback_provider ? `${cs.llm_fallback_provider}:${cs.llm_fallback_model || ''}` : 'none:';
       const hasCurFb = fallbackBrains.some((b) => b.val === curFb);
+      const computeBackends = [
+        { val: 'colab', label: 'Google Colab GPU (AI Pro · colab CLI) [Default]' },
+        { val: 'local', label: 'Local Machine Only (CPU / local GPU)' },
+      ];
+      const colabGpus = [
+        { val: 'L4', label: 'NVIDIA L4 (24 GB · Fast & AI Pro friendly)' },
+        { val: 'T4', label: 'NVIDIA T4 (16 GB · Low compute-unit cost)' },
+        { val: 'A100', label: 'NVIDIA A100 (40/80 GB · Heavy lifting)' },
+        { val: 'H100', label: 'NVIDIA H100 (80 GB · Maximum speed)' },
+        { val: 'G4', label: 'NVIDIA G4' },
+        { val: 'none', label: 'CPU Runtime (no GPU)' },
+      ];
+      const curCompute = cs.compute_backend || (cs.colab_enabled !== false ? 'colab' : 'local');
+      const curColabGpu = cs.colab_gpu || 'L4';
       const kevModes = [
-        { val: 'auto', label: 'Auto (HTTP if URL set, else local GPU/CPU)' },
+        { val: 'colab', label: 'Google Colab GPU (AI Pro · colab CLI)' },
+        { val: 'auto', label: 'Auto (HTTP -> Colab -> local GPU/CPU)' },
         { val: 'local', label: 'Local in-process (jaredpalmer/kev)' },
         { val: 'http', label: 'Remote / kev.serve HTTP (/v1/systemone)' },
         { val: 'off', label: 'Off (regex & heuristics only)' },
@@ -527,6 +620,32 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
             ${hasCurFb ? '' : `<option value="${esc(curFb)}" selected>${esc(curFb)}</option>`}
             ${fallbackBrains.map((b) => `<option value="${esc(b.val)}" ${b.val === curFb ? 'selected' : ''}>${esc(b.label)}</option>`).join('')}
           </select>
+          <div class="meta" style="margin-top:8px">${esc(tr('ui.settings_tab.compute_backend_label'))}</div>
+          <select class="field" id="s-compute">
+            ${computeBackends.map((c) => `<option value="${esc(c.val)}" ${c.val === curCompute ? 'selected' : ''}>${esc(c.label)}</option>`).join('')}
+          </select>
+          <div class="meta" style="margin-top:8px">${esc(tr('ui.settings_tab.colab_gpu_label'))}</div>
+          <select class="field" id="s-colab-gpu">
+            ${colabGpus.map((g) => `<option value="${esc(g.val)}" ${g.val === curColabGpu ? 'selected' : ''}>${esc(g.label)}</option>`).join('')}
+          </select>
+          <div class="row" style="margin-top:6px">
+            <label class="meta"><input type="checkbox" id="s-colab-hm" ${cs.colab_high_mem ? 'checked' : ''} /> ${esc(tr('ui.settings_tab.colab_high_mem_label'))}</label>
+          </div>
+          <div class="row" style="margin-top:6px">
+            <label class="meta"><input type="checkbox" id="s-colab-auto" ${cs.colab_auto_start !== false ? 'checked' : ''} /> ${esc(tr('ui.settings_tab.colab_auto_start_label'))}</label>
+          </div>
+          <div class="row" style="margin-top:6px">
+            <label class="meta"><input type="checkbox" id="s-colab-stop" ${cs.colab_stop_on_exit !== false ? 'checked' : ''} /> ${esc(tr('ui.settings_tab.colab_stop_on_exit_label'))}</label>
+          </div>
+          <div class="row" style="margin-top:6px">
+            <label class="meta"><input type="checkbox" id="s-colab-tts" ${cs.colab_offload_tts !== false ? 'checked' : ''} /> ${esc(tr('ui.settings_tab.colab_offload_tts_label'))}</label>
+          </div>
+          <div class="row" style="margin-top:6px">
+            <label class="meta"><input type="checkbox" id="s-colab-kev" ${cs.colab_offload_kev !== false ? 'checked' : ''} /> ${esc(tr('ui.settings_tab.colab_offload_kev_label'))}</label>
+          </div>
+          <div class="row" style="margin-top:6px">
+            <label class="meta"><input type="checkbox" id="s-colab-asr" ${cs.colab_offload_asr !== false ? 'checked' : ''} /> ${esc(tr('ui.settings_tab.colab_offload_asr_label'))}</label>
+          </div>
           <div class="meta" style="margin-top:8px">${esc(tr('ui.settings_tab.kev_mode_label'))}</div>
           <select class="field" id="s-kev-mode">
             ${kevModes.map((m) => `<option value="${esc(m.val)}" ${m.val === (cs.kev_mode || 'auto') ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
@@ -585,11 +704,31 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
         const [fbProvRaw, ...fbModelParts] = bodyEl.querySelector('#s-fb-brain').value.split(':');
         const fbProv = fbProvRaw === 'none' ? '' : fbProvRaw;
         const fbModel = fbProv ? fbModelParts.join(':') : '';
+        const computeBackend = bodyEl.querySelector('#s-compute').value;
+        const colabEnabled = computeBackend === 'colab';
+        const offloadTts = bodyEl.querySelector('#s-colab-tts').checked;
+        const offloadKev = bodyEl.querySelector('#s-colab-kev').checked;
+        const offloadAsr = bodyEl.querySelector('#s-colab-asr').checked;
+        let kevMode = bodyEl.querySelector('#s-kev-mode').value;
+        if (!colabEnabled && kevMode === 'colab') kevMode = 'auto';
         await fetch('/api/config', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             app: {
               language: bodyEl.querySelector('#s-lang').value,
+              compute_backend: computeBackend,
+              colab: {
+                enabled: colabEnabled,
+                gpu: bodyEl.querySelector('#s-colab-gpu').value,
+                high_mem: bodyEl.querySelector('#s-colab-hm').checked,
+                auto_start: bodyEl.querySelector('#s-colab-auto').checked,
+                stop_on_exit: bodyEl.querySelector('#s-colab-stop').checked,
+                offload: {
+                  tts: offloadTts,
+                  kev: offloadKev,
+                  asr: offloadAsr,
+                },
+              },
               brain: {
                 provider: prov,
                 model,
@@ -597,13 +736,17 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
                 fallback_model: fbModel,
                 fast_replies_enabled: bodyEl.querySelector('#s-fast-replies').checked,
               },
+              asr: {
+                backend: colabEnabled && offloadAsr ? 'colab' : 'local',
+              },
               tts: {
+                backend: colabEnabled && offloadTts ? 'colab' : 'chatterbox',
                 muted: bodyEl.querySelector('#s-muted').checked,
                 thinking_voice_enabled: bodyEl.querySelector('#s-thinking-voice').checked,
               },
               vision: { enabled: bodyEl.querySelector('#s-vision').checked },
               kev: {
-                mode: bodyEl.querySelector('#s-kev-mode').value,
+                mode: kevMode,
                 model: bodyEl.querySelector('#s-kev-model').value,
                 server_url: bodyEl.querySelector('#s-kev-url').value.trim(),
                 router_enabled: bodyEl.querySelector('#s-kev-router').checked,

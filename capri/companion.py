@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from capri import asr, fast_replies, kev_engine, llm, tts, vision, voice_cache
+from capri.colab_bridge import ColabBridge, get_colab_bridge
 from capri.config import load_config, resolve_path, update_config_files
 from capri.core.blackwall import classify_action_risk
 from capri.core.commands import parse_command
@@ -42,6 +43,7 @@ class CapriCompanion:
         resolved_db = resolve_path(db_path or cfg.get("db_path", "data/capri.sqlite"))
         self.store = CapriStore(resolved_db)
         self.t3 = t3_bridge or T3Bridge(cfg)
+        self.colab: ColabBridge = get_colab_bridge(cfg)
         self.orchestrator = CapriOrchestrator(
             self.store,
             t3_bridge=self.t3,
@@ -107,6 +109,7 @@ class CapriCompanion:
             "companion": self,
             "store": self.store,
             "t3": self.t3,
+            "colab": self.colab,
             "config": self.cfg,
             "i18n": self.i18n,
             "trigger_animation": self.trigger_animation,
@@ -163,6 +166,7 @@ class CapriCompanion:
         cdir = self.cfg.get("config_dir")
         self.cfg = update_config_files(updates, config_dir=cdir) if updates else load_config(cdir)
         llm.reset_provider_cooldown()
+        self.colab.refresh_config(self.cfg)
         self.i18n.reload(self.cfg.get("language", "en"))
         self._merge_kit_languages()
         return self.cfg
@@ -194,6 +198,7 @@ class CapriCompanion:
             "llm": llm.check(self.cfg),
             "kev": kev_engine.check(self.cfg),
             "tts": tts.check(self.cfg),
+            "colab": self.colab.status(check_remote=False),
             "t3": self.t3.status(),
         }
 
@@ -256,6 +261,18 @@ class CapriCompanion:
             "i18n": self.i18n.export_client_bundle(),
             "config_summary": {
                 "language": self.cfg.get("language", "en"),
+                "compute_backend": self.cfg.get("compute_backend", "colab"),
+                "colab_enabled": bool(self.colab.enabled),
+                "colab_gpu": self.colab.gpu,
+                "colab_tpu": self.colab.tpu,
+                "colab_high_mem": bool(self.colab.high_mem),
+                "colab_session_name": self.colab.session_name,
+                "colab_auth": self.colab.auth_mode,
+                "colab_auto_start": bool(self.colab.auto_start),
+                "colab_stop_on_exit": bool(self.colab.stop_on_exit),
+                "colab_offload_tts": bool(self.colab.offload.get("tts", True)),
+                "colab_offload_kev": bool(self.colab.offload.get("kev", True)),
+                "colab_offload_asr": bool(self.colab.offload.get("asr", True)),
                 "llm_provider": self.cfg.get("llm_provider", "agy_cli"),
                 "model": self.cfg.get("model", "gemini-4-hydrogen-low"),
                 "llm_fallback_provider": self.cfg.get("llm_fallback_provider", "claude_cli"),
@@ -282,6 +299,7 @@ class CapriCompanion:
                 "scale": float(self.cfg.get("character", {}).get("appearance", {}).get("scale", 1.0)),
             },
             "kev": kev_engine.status_summary(self.cfg),
+            "colab": self.colab.summary(),
             "resources": {
                 "rss_mb": self._process_rss_mb(),
             },
@@ -646,6 +664,85 @@ class CapriCompanion:
             if task["status"] == "BLOCKED":
                 return {"reply": t("replies.task_blocked", title=task["title"], reason=task.get("last_error")), "mood": "angry", "animation": "annoyed", "state": "warning", "data": created}
             return {"reply": t("replies.task_queued", title=task["title"], mode=mode), "mood": "happy", "animation": "happy_hop", "state": "completed", "data": created}
+
+        if kind == "colab_status":
+            st = self.colab.status(check_remote=bool(parsed.arg.strip().lower() == "remote"))
+            if st.get("ok"):
+                return {"reply": t("replies.colab_status", detail=st.get("detail", "")), "mood": "happy", "animation": "wave", "state": "completed", "data": st}
+            return {"reply": t("replies.colab_error", error=st.get("detail") or st.get("error")), "mood": "sad", "state": "warning", "data": st}
+
+        if kind == "colab_start":
+            gpu_arg = parsed.arg.strip().upper() if parsed.arg else None
+            self.set_avatar_state("dispatching", mood="mischievous", animation="t3_hack")
+            res = self.colab.start_session(gpu=gpu_arg)
+            if not res.get("ok"):
+                return {"reply": t("replies.colab_error", error=res.get("error")), "mood": "sad", "state": "error", "data": res}
+            self.store.record_audit("colab.start", "ok", f"Started Colab {res.get('accelerator')} session {res.get('session_name')}")
+            return {
+                "reply": t("replies.colab_started", session=res.get("session_name"), accelerator=res.get("accelerator")),
+                "mood": "happy",
+                "animation": "happy_hop",
+                "state": "completed",
+                "data": res,
+            }
+
+        if kind == "colab_stop":
+            all_flag = parsed.arg.strip().lower() == "all"
+            res = self.colab.stop_session(all_sessions=all_flag)
+            if not res.get("ok"):
+                return {"reply": t("replies.colab_error", error=res.get("error")), "mood": "sad", "state": "error", "data": res}
+            self.store.record_audit("colab.stop", "ok", "Stopped Colab session(s)")
+            return {"reply": t("replies.colab_stopped"), "mood": "relaxed", "animation": "wave", "state": "completed", "data": res}
+
+        if kind == "colab_sessions":
+            res = self.colab.sessions()
+            if not res.get("ok"):
+                return {"reply": t("replies.colab_error", error=res.get("error")), "mood": "sad", "state": "error", "data": res}
+            summary = "; ".join(res.get("lines", [])[:4]) or "none"
+            return {"reply": t("replies.colab_sessions", summary=summary), "mood": "relaxed", "state": "completed", "data": res}
+
+        if kind == "colab_usage":
+            res = self.colab.usage()
+            if not res.get("ok"):
+                return {"reply": t("replies.colab_error", error=res.get("error")), "mood": "sad", "state": "error", "data": res}
+            return {"reply": t("replies.colab_usage", raw=res.get("raw", "")), "mood": "relaxed", "state": "completed", "data": res}
+
+        if kind == "colab_url":
+            res = self.colab.session_url()
+            if not res.get("ok"):
+                return {"reply": t("replies.colab_error", error=res.get("error")), "mood": "sad", "state": "error", "data": res}
+            return {"reply": t("replies.colab_url", url=res.get("url", "")), "mood": "happy", "state": "completed", "data": res}
+
+        if kind == "colab_install":
+            pkgs = parsed.arg.split()
+            if not pkgs:
+                return {"reply": t("replies.colab_install_prompt"), "mood": "thinking", "state": "awaiting_input"}
+            self.set_avatar_state("dispatching", mood="mischievous", animation="t3_hack")
+            res = self.colab.install_packages(pkgs)
+            if not res.get("ok"):
+                return {"reply": t("replies.colab_error", error=res.get("error")), "mood": "sad", "state": "error", "data": res}
+            return {"reply": t("replies.colab_installed", packages=", ".join(pkgs)), "mood": "happy", "animation": "happy_hop", "state": "completed", "data": res}
+
+        if kind == "colab_exec":
+            if not parsed.arg:
+                return {"reply": t("replies.colab_exec_prompt"), "mood": "thinking", "state": "awaiting_input"}
+            self.set_avatar_state("dispatching", mood="mischievous", animation="t3_hack")
+            res = self.colab.exec_code(parsed.arg)
+            if not res.get("ok"):
+                return {"reply": t("replies.colab_error", error=res.get("error")), "mood": "sad", "state": "error", "data": res}
+            out = (res.get("stdout") or "Done.").strip()[:280]
+            return {"reply": t("replies.colab_exec_ok", output=out), "mood": "happy", "animation": "happy_hop", "state": "completed", "data": res}
+
+        if kind == "colab_run":
+            parts = parsed.arg.split()
+            if not parts:
+                return {"reply": t("replies.colab_exec_prompt"), "mood": "thinking", "state": "awaiting_input"}
+            self.set_avatar_state("dispatching", mood="mischievous", animation="t3_hack")
+            res = self.colab.run_script(parts[0], parts[1:])
+            if not res.get("ok"):
+                return {"reply": t("replies.colab_error", error=res.get("error")), "mood": "sad", "state": "error", "data": res}
+            out = (res.get("stdout") or "Done.").strip()[:280]
+            return {"reply": t("replies.colab_exec_ok", output=out), "mood": "happy", "animation": "happy_hop", "state": "completed", "data": res}
 
         if kind == "t3_status":
             st = self.t3.status()

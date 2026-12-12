@@ -327,6 +327,19 @@ def _make_handler(viewer: ViewerServer):
             if path == "/api/t3/workflows":
                 return self._send_json(viewer.companion.t3.list_workflows())
 
+            if path == "/api/colab/status":
+                remote = (qs.get("remote") or ["0"])[0] in ("1", "true", "yes")
+                return self._send_json({
+                    **viewer.companion.colab.status(check_remote=remote),
+                    "summary": viewer.companion.colab.summary(),
+                })
+
+            if path == "/api/colab/sessions":
+                return self._send_json(viewer.companion.colab.sessions())
+
+            if path == "/api/colab/usage":
+                return self._send_json(viewer.companion.colab.usage())
+
             if path == "/api/memories/export":
                 return self._send_json({"memories": viewer.companion.store.list_memories(limit=500)})
 
@@ -554,6 +567,51 @@ def _make_handler(viewer: ViewerServer):
                     viewer.companion.trigger_animation("t3_hack", mood="mischievous")
                     return self._send_json(
                         viewer.companion.t3.send_message(str(body.get("thread_id", "")), str(body.get("message", "")))
+                    )
+
+                if path == "/api/colab/start":
+                    viewer.companion.trigger_animation("t3_hack", mood="mischievous")
+                    res = viewer.companion.colab.start_session(
+                        gpu=body.get("gpu"),
+                        tpu=body.get("tpu"),
+                        high_mem=body.get("high_mem"),
+                        session_name=body.get("session_name"),
+                    )
+                    if res.get("ok"):
+                        viewer.companion.store.record_audit("colab.start", "ok", f"Started Colab {res.get('accelerator')} ({res.get('session_name')})")
+                    return self._send_json(res)
+
+                if path == "/api/colab/stop":
+                    res = viewer.companion.colab.stop_session(
+                        session_name=body.get("session_name"),
+                        all_sessions=bool(body.get("all", False)),
+                    )
+                    if res.get("ok"):
+                        viewer.companion.store.record_audit("colab.stop", "ok", "Stopped Colab session(s)")
+                    return self._send_json(res)
+
+                if path == "/api/colab/restart":
+                    return self._send_json(viewer.companion.colab.restart_kernel(session_name=body.get("session_name")))
+
+                if path == "/api/colab/url":
+                    return self._send_json(viewer.companion.colab.session_url(session_name=body.get("session_name")))
+
+                if path == "/api/colab/exec":
+                    viewer.companion.trigger_animation("t3_hack", mood="mischievous")
+                    return self._send_json(
+                        viewer.companion.colab.exec_code(
+                            str(body.get("code", "")),
+                            session_name=body.get("session_name"),
+                            timeout=body.get("timeout"),
+                        )
+                    )
+
+                if path == "/api/colab/install":
+                    raw_pkgs = body.get("packages") or []
+                    if isinstance(raw_pkgs, str):
+                        raw_pkgs = raw_pkgs.split()
+                    return self._send_json(
+                        viewer.companion.colab.install_packages(list(raw_pkgs), session_name=body.get("session_name"))
                     )
 
                 return self._send_json({"ok": False, "error": f"Unknown endpoint: {path}"}, status=404)

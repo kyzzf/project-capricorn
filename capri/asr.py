@@ -51,6 +51,24 @@ def check(cfg: dict[str, Any], *, eager_load: bool = False) -> dict[str, Any]:
         if not get_env_key("GROQ_API_KEY"):
             return {"ok": False, "mode": "groq", "detail": "GROQ_API_KEY missing in .env (switch to `asr: local` for free offline STT)."}
         return {"ok": True, "mode": "groq", "detail": "Groq Whisper free tier configured."}
+    if mode == "colab":
+        from capri.colab_bridge import get_colab_bridge
+
+        bridge = get_colab_bridge(cfg)
+        wmodel = str(bridge.offload.get("whisper_model", "large-v3-turbo"))
+        if bridge.is_available():
+            accel = bridge.tpu or (bridge.gpu if bridge.gpu.lower() != "none" else "CPU")
+            return {
+                "ok": True,
+                "mode": "colab",
+                "detail": f"Google Colab GPU Whisper ({wmodel} on {accel}; local Faster-Whisper fallback)",
+            }
+        wcfg = cfg.get("whisper", {})
+        return {
+            "ok": True,
+            "mode": "colab",
+            "detail": f"Colab CLI unavailable; falling back to local Faster-Whisper ({wcfg.get('model', 'base.en')})",
+        }
     if eager_load:
         _load_whisper(cfg)
     wcfg = cfg.get("whisper", {})
@@ -125,8 +143,19 @@ def _encode_wav(audio: np.ndarray, sample_rate: int) -> bytes:
 
 
 def transcribe(wav_bytes: bytes, cfg: dict[str, Any]) -> str:
-    """Transcribe WAV audio bytes using local Faster-Whisper (default) or Groq free tier."""
+    """Transcribe WAV audio bytes using Colab GPU Whisper, local Faster-Whisper, or Groq free tier."""
     mode = str(cfg.get("asr", "local")).lower()
+    if mode == "colab":
+        try:
+            from capri.colab_bridge import get_colab_bridge
+
+            bridge = get_colab_bridge(cfg)
+            if bridge.is_available() and bridge.offload.get("asr", True):
+                res = bridge.transcribe_asr(wav_bytes, cfg)
+                if res.get("ok"):
+                    return str(res.get("text", "")).strip()
+        except Exception as exc:
+            print(f"[asr] Colab Whisper failed ({exc}); falling back to local Faster-Whisper...", flush=True)
     if mode == "groq":
         import requests
         key = get_env_key("GROQ_API_KEY")

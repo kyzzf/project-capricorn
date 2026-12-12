@@ -35,10 +35,12 @@ def main() -> None:
     parser.add_argument("--mode", choices=["desktop", "ptt", "vad", "web", "text"], default="desktop")
     parser.add_argument("--overlay", action="store_true", help="Alias for --mode desktop")
     parser.add_argument("--avatar", choices=["capri_3d", "vrm"], help="Override avatar renderer")
-    parser.add_argument("--asr", choices=["local", "groq", "none"], help="Override STT backend")
-    parser.add_argument("--tts", choices=["chatterbox", "kokoro", "system", "sovits", "edge"], help="Override TTS backend")
+    parser.add_argument("--asr", choices=["colab", "local", "groq", "none"], help="Override STT backend")
+    parser.add_argument("--tts", choices=["colab", "chatterbox", "kokoro", "system", "sovits", "edge"], help="Override TTS backend")
     parser.add_argument("--llm", choices=["claude_cli", "agy_cli", "ollama", "openai_compat", "t3", "deterministic"], help="Override LLM")
-    parser.add_argument("--kev", choices=["auto", "local", "http", "off"], help="Override Kev System One decision engine mode")
+    parser.add_argument("--kev", choices=["colab", "auto", "local", "http", "off"], help="Override Kev System One decision engine mode")
+    parser.add_argument("--compute", choices=["colab", "local"], help="Override heavy-lifting compute backend (default: colab)")
+    parser.add_argument("--colab-gpu", choices=["L4", "T4", "A100", "H100", "G4", "none"], help="Override Google Colab GPU accelerator")
     parser.add_argument("--model", help="Override model name (e.g. haiku, qwen2.5:3b)")
     parser.add_argument("--lang", help="Override locale (e.g. en, sv)")
     parser.add_argument("--port", type=int, help="Override local server port (default 8080)")
@@ -59,6 +61,18 @@ def main() -> None:
         cfg["llm_provider"] = args.llm
     if args.kev:
         cfg.setdefault("kev", {})["mode"] = args.kev
+    if args.compute:
+        cfg["compute_backend"] = args.compute
+        cfg.setdefault("colab", {})["enabled"] = (args.compute == "colab")
+        if args.compute == "local":
+            if cfg.get("tts") == "colab":
+                cfg["tts"] = "chatterbox"
+            if cfg.get("asr") == "colab":
+                cfg["asr"] = "local"
+            if cfg.get("kev", {}).get("mode") == "colab":
+                cfg["kev"]["mode"] = "auto"
+    if args.colab_gpu:
+        cfg.setdefault("colab", {})["gpu"] = args.colab_gpu
     if args.model:
         cfg["model"] = args.model
     if args.lang:

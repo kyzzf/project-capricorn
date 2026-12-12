@@ -156,18 +156,33 @@ def _has_cached_checkpoint(kcfg: dict[str, Any]) -> bool:
     return hub_dir.exists() and any(hub_dir.rglob("head.pt"))
 
 
-def _resolve_transport(kcfg: dict[str, Any]) -> str:
+def _resolve_transport(kcfg: dict[str, Any], cfg: dict[str, Any] | None = None) -> str:
     mode = str(kcfg.get("mode", "auto")).lower().strip()
     server_url = str(kcfg.get("server_url") or os.getenv("KEV_BASE_URL", "")).strip()
     if mode == "off":
         return "off"
     if mode == "http":
         return "http" if server_url else "off"
+    if mode == "colab":
+        from capri.colab_bridge import get_colab_bridge
+
+        bridge = get_colab_bridge(cfg or {})
+        if bridge.is_available() and bridge.offload.get("kev", True):
+            return "colab"
+        if server_url:
+            return "http"
+        return "local" if _kev_pkg_installed() else "off"
     if mode == "local":
         return "local" if _kev_pkg_installed() else "off"
-    # auto: prefer configured HTTP server (e.g., remote Kev-4B/9B/27B), else local in-process Kev
+    # auto: prefer configured HTTP server, then Colab GPU if enabled, else local in-process Kev
     if server_url:
         return "http"
+    if cfg is not None:
+        from capri.colab_bridge import get_colab_bridge
+
+        bridge = get_colab_bridge(cfg)
+        if bridge.is_available() and bridge.offload.get("kev", True):
+            return "colab"
     if _kev_pkg_installed():
         return "local"
     return "off"
@@ -247,9 +262,9 @@ def prewarm_async(cfg: dict[str, Any], *, delay_seconds: float = 0.0) -> None:
     """Warm up local Kev in a background thread so Capri startup & walk-in stay instant."""
     global _prewarm_started, _prewarm_state, _prewarm_error
     kcfg = get_kev_cfg(cfg)
-    transport = _resolve_transport(kcfg)
+    transport = _resolve_transport(kcfg, cfg)
     if transport != "local":
-        _prewarm_state = "disabled" if transport == "off" else "ready"
+        _prewarm_state = "disabled" if transport == "off" else ("standby" if transport == "colab" else "ready")
         return
     if _prewarm_started:
         return
@@ -272,9 +287,13 @@ def prewarm_async(cfg: dict[str, Any], *, delay_seconds: float = 0.0) -> None:
 def is_ready(cfg: dict[str, Any]) -> bool:
     """Return True if Kev can answer immediately without blocking on a cold model load."""
     kcfg = get_kev_cfg(cfg)
-    transport = _resolve_transport(kcfg)
+    transport = _resolve_transport(kcfg, cfg)
     if transport == "http":
         return True
+    if transport == "colab":
+        from capri.colab_bridge import get_colab_bridge
+
+        return get_colab_bridge(cfg).is_session_active()
     if transport == "local":
         return _local_model is not None
     return False
@@ -378,6 +397,25 @@ def _decide_local(state: Any, questions: dict[str, Any], kcfg: dict[str, Any]) -
     }
 
 
+def _decide_colab(state: Any, questions: dict[str, Any], kcfg: dict[str, Any], cfg: dict[str, Any] | None) -> dict[str, Any]:
+    from capri.colab_bridge import get_colab_bridge
+
+    bridge = get_colab_bridge(cfg or {})
+    res = bridge.decide_kev(state, questions, kcfg)
+    if not res.get("ok"):
+        raise RuntimeError(res.get("error") or "Colab Kev decision failed.")
+    return {
+        "ok": True,
+        "backend": "colab",
+        "model": str(res.get("model") or kcfg.get("model", "jaredpalmer/kev-0.8b")),
+        "device": str(res.get("device") or "cuda"),
+        "answers": res.get("answers") or {},
+        "usage": {},
+        "latency_ms": round(float(res.get("latency_ms", 0.0)), 1),
+        "request_id": str(uuid.uuid4()),
+    }
+
+
 def decide(
     state: Any,
     questions: dict[str, Any],
@@ -386,15 +424,22 @@ def decide(
     purpose: str = "systemone",
     allow_lazy_load: bool = True,
 ) -> dict[str, Any]:
-    """Run a single System One decision request against local Kev or remote HTTP `kev.serve`."""
+    """Run a single System One decision request against local Kev, Colab GPU, or remote HTTP `kev.serve`."""
     kcfg = get_kev_cfg(cfg)
-    transport = _resolve_transport(kcfg)
+    transport = _resolve_transport(kcfg, cfg)
     if transport == "off":
         return {"ok": False, "error": "Kev decision engine is disabled or unavailable."}
 
     try:
         if transport == "http":
             res = _decide_http(state, questions, kcfg)
+        elif transport == "colab":
+            from capri.colab_bridge import get_colab_bridge
+
+            bridge = get_colab_bridge(cfg or {})
+            if not allow_lazy_load and not bridge.is_session_active():
+                return {"ok": False, "warming": True, "error": "Colab GPU session is on standby."}
+            res = _decide_colab(state, questions, kcfg, cfg)
         else:
             if not allow_lazy_load and _local_model is None:
                 return {"ok": False, "warming": True, "error": "Kev local model is still warming up."}
@@ -424,12 +469,28 @@ def decide(
 def check(cfg: dict[str, Any]) -> dict[str, Any]:
     """Diagnostics entry for `python main.py --check` and `/api/diagnostics`."""
     kcfg = get_kev_cfg(cfg)
-    transport = _resolve_transport(kcfg)
+    transport = _resolve_transport(kcfg, cfg)
     model_id = str(kcfg.get("model", "jaredpalmer/kev-0.8b"))
     if transport == "off":
         mode = str(kcfg.get("mode", "auto"))
-        detail = "Disabled (`kev.mode: off`)" if mode == "off" else "Unavailable (install `kev` + `peft` or set `kev.server_url`)"
+        detail = "Disabled (`kev.mode: off`)" if mode == "off" else "Unavailable (install `kev` + `peft`, enable Colab, or set `kev.server_url`)"
         return {"ok": False, "mode": mode, "backend": "off", "model": model_id, "detail": detail}
+
+    if transport == "colab":
+        from capri.colab_bridge import get_colab_bridge
+
+        bridge = get_colab_bridge(cfg)
+        accel = bridge.tpu or (bridge.gpu if bridge.gpu.lower() != "none" else "CPU")
+        active = bridge.is_session_active()
+        return {
+            "ok": True,
+            "mode": kcfg["mode"],
+            "backend": "colab",
+            "model": model_id,
+            "device": f"colab:{accel}",
+            "ready": active,
+            "detail": f"{model_id} via Google Colab GPU ({accel}, {'active' if active else 'standby'})",
+        }
 
     if transport == "http":
         url = str(kcfg.get("server_url") or os.getenv("KEV_BASE_URL", "")).strip().rstrip("/")
@@ -479,7 +540,7 @@ def check(cfg: dict[str, Any]) -> dict[str, Any]:
 def status_summary(cfg: dict[str, Any]) -> dict[str, Any]:
     """Live telemetry summary for `/api/state` and `/api/kev/status`."""
     kcfg = get_kev_cfg(cfg)
-    transport = _resolve_transport(kcfg)
+    transport = _resolve_transport(kcfg, cfg)
     with _stats_lock:
         recent = list(_recent_decisions)
         count = _decision_count
