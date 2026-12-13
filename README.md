@@ -41,6 +41,12 @@ uv run main.py                   # Transparent click-through desktop companion
 uv run --extra dev pytest -v     # Run full test suite
 ```
 
+### AirLLM Setup (Local GPU & Remote Host)
+
+- **Baseline + Colab:** Run `uv sync` and `uv run main.py --check` (`uv sync --extra airllm` only if not reusing an existing `airllm-local` `.venv`). For Google Colab GPU offload, run `colab sessions` once in a terminal to sign in.
+- **Local GPU (reusing `kyzzf/airllm-local`):** Click Capri's head → **AirLLM**, set **airllm-local repo path** (e.g. `M:\airllm-local` or `<path-to-airllm-local>`) and click **Save Settings** → **Detect / Probe** (or set `AIRLLM_LOCAL_DIR` in `.env`). Use **Prepare (Split)** (`/airllm prepare <model> 4bit`) if shards aren't downloaded yet, then **Connect / Load** (`/airllm connect <model>`) and optionally **Use as Capri Brain** (`/airllm use <model>`). Toggle **Low-VRAM mode** (`low_vram: true`) when sharing VRAM with other apps.
+- **Remote GPU host (cross-machine / Tailscale):** On the GPU host, start the worker server (`<airllm-venv-python> -m capri.airllm_worker --serve --host 0.0.0.0 --port 8099 --repo-path <path-to-airllm-local>`, optionally setting `AIRLLM_API_KEY` for Bearer auth). On the client machine, open **AirLLM**, switch **Connection mode** to **Remote HTTP worker**, enter `http://<gpu-host>:8099` (plus matching `AIRLLM_API_KEY` in `.env` if enabled), then click **Save Settings** → **Detect / Probe** → **Connect / Load**.
+
 ### Platform Launchers & Notes
 
 - **Windows 10 / 11:**
