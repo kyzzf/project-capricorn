@@ -226,6 +226,8 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
 
     if (activeTab === 'colab') {
       const colab = state.colab || {};
+      const cs = state.config_summary || {};
+      const isColabBrain = cs.llm_provider === 'colab_llm';
       const jobs = colab.recent_jobs || [];
       const statusBadge = !colab.installed
         ? 'CLI missing (`uv tool install google-colab-cli`)'
@@ -249,6 +251,7 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
             <button class="btn-sm" id="cb-usage">${esc(tr('ui.colab_tab.usage_btn'))}</button>
             <button class="btn-sm" id="cb-sessions">${esc(tr('ui.colab_tab.sessions_btn'))}</button>
             <button class="btn-sm" id="cb-url">${esc(tr('ui.colab_tab.url_btn'))}</button>
+            <button class="btn-sm ${isColabBrain ? 'danger' : ''}" id="cb-use-brain">${esc(isColabBrain ? tr('ui.colab_tab.restore_brain_btn') : tr('ui.colab_tab.use_brain_btn'))}</button>
           </div>
         </div>
         <div class="card">
@@ -284,6 +287,18 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
       bodyEl.querySelector('#cb-usage').onclick = () => runApi('/api/colab/usage');
       bodyEl.querySelector('#cb-sessions').onclick = () => runApi('/api/colab/sessions');
       bodyEl.querySelector('#cb-url').onclick = () => runApi('/api/colab/url', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      bodyEl.querySelector('#cb-use-brain').onclick = async () => {
+        const nextBrain = isColabBrain
+          ? { provider: 'agy_cli', model: 'gemini-4-hydrogen-low' }
+          : { provider: 'colab_llm', model: 'qwen4-35b-a3b-abliterated' };
+        await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ brain: nextBrain }),
+        });
+        await refreshState();
+        render();
+      };
       bodyEl.querySelector('#cb-exec').onclick = () => {
         const code = bodyEl.querySelector('#cb-code').value.trim();
         if (!code) return;
@@ -890,6 +905,9 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
         { val: 'agy_cli:gemini-4-hydrogen-low', label: 'Antigravity · Gemini 4 Hydrogen (Low · fast)' },
         { val: 'agy_cli:gemini-4-hydrogen-medium', label: 'Antigravity · Gemini 4 Hydrogen (Medium)' },
         { val: 'claude_cli:haiku', label: 'Claude Haiku CLI' },
+        { val: 'colab_llm:qwen4-35b-a3b-abliterated', label: 'Colab GPU · Qwen4 35B-A3B Abliterated (IQ4_XS · Uncensored)' },
+        { val: 'colab_llm:qwen4-35b-a3b-abliterated-q4km', label: 'Colab GPU · Qwen4 35B-A3B Abliterated (Q4_K_M · A100)' },
+        { val: 'colab_llm:qwen3.5-9b-abliterated', label: 'Colab GPU · Qwen3.5 9B Abliterated (Q4_K_M · Fast L4/T4)' },
         { val: 'airllm:deepseek-r1-32b', label: 'AirLLM · DeepSeek-R1 32B (4-bit)' },
         { val: 'airllm:deepseek-r1-70b', label: 'AirLLM · DeepSeek-R1 70B (4-bit)' },
         { val: 'airllm:qwen3-32b', label: 'AirLLM · Qwen3 32B (4-bit)' },

@@ -35,6 +35,57 @@ JSON_SENTINEL = "__CAPRI_COLAB_JSON__:"
 GPU_CHOICES = ("L4", "T4", "A100", "H100", "G4", "none")
 TPU_CHOICES = ("", "v5e1", "v6e1")
 
+COLAB_LLM_PRESETS: dict[str, dict[str, Any]] = {
+    "qwen4-35b-a3b-abliterated": {
+        "repo_id": "huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF",
+        "quant": "IQ4_XS",
+        "recommended_gpu": "A100",
+        "note": "Qwen4-35B-A3B abliterated (MoE ~3.8B active, ~31-32 GB; full VRAM on A100, hybrid VRAM+RAM offload on L4).",
+    },
+    "qwen4-35b-a3b-abliterated-q4km": {
+        "repo_id": "huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF",
+        "quant": "Q4_K_M",
+        "recommended_gpu": "A100",
+        "note": "Qwen4-35B-A3B abliterated Q4_K_M (~33.1 GB; fits in A100 40 GB VRAM).",
+    },
+    "qwen3.5-9b-abliterated": {
+        "repo_id": "Abiray/Qwen3.5-9B-abliterated-GGUF",
+        "quant": "Q4_K_M",
+        "recommended_gpu": "L4",
+        "note": "Qwen3.5-9B abliterated Q4_K_M (~6 GB; 100% in VRAM on L4 or T4, fast cold start).",
+    },
+}
+
+
+def resolve_colab_llm_spec(model: str | None, llm_cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Resolve a preset id or Hugging Face `owner/repo[:QUANT]` into `{model, repo_id, quant}`."""
+    lcfg = llm_cfg or {}
+    raw = str(model or lcfg.get("model") or "qwen4-35b-a3b-abliterated").strip()
+    if raw in COLAB_LLM_PRESETS:
+        preset = COLAB_LLM_PRESETS[raw]
+        return {
+            "model": raw,
+            "repo_id": str(preset["repo_id"]),
+            "quant": str(lcfg.get("quant") or preset["quant"]) if raw == lcfg.get("model") else str(preset["quant"]),
+            "recommended_gpu": str(preset["recommended_gpu"]),
+        }
+    if "/" in raw:
+        repo_part, _, quant_part = raw.partition(":")
+        return {
+            "model": raw,
+            "repo_id": repo_part.strip(),
+            "quant": (quant_part or str(lcfg.get("quant") or "Q4_K_M")).strip(),
+            "recommended_gpu": str(lcfg.get("recommended_gpu") or "L4"),
+        }
+    fallback = COLAB_LLM_PRESETS["qwen4-35b-a3b-abliterated"]
+    return {
+        "model": raw or "qwen4-35b-a3b-abliterated",
+        "repo_id": str(lcfg.get("repo_id") or fallback["repo_id"]),
+        "quant": str(lcfg.get("quant") or fallback["quant"]),
+        "recommended_gpu": str(fallback["recommended_gpu"]),
+    }
+
+
 DEFAULT_COLAB_CONFIG: dict[str, Any] = {
     "enabled": True,
     "binary": "colab",
@@ -52,7 +103,20 @@ DEFAULT_COLAB_CONFIG: dict[str, Any] = {
         "tts": True,
         "kev": True,
         "asr": True,
+        "llm": True,
         "whisper_model": "large-v3-turbo",
+    },
+    "llm": {
+        "model": "qwen4-35b-a3b-abliterated",
+        "repo_id": "huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF",
+        "quant": "IQ4_XS",
+        "n_ctx": 8192,
+        "max_tokens": 512,
+        "temperature": 0.7,
+        "top_p": 0.9,
+        "n_gpu_layers": -1,
+        "strip_thinking": True,
+        "timeout": 300,
     },
 }
 
@@ -65,8 +129,8 @@ def get_colab_cfg(cfg: dict[str, Any] | None) -> dict[str, Any]:
     raw = (cfg or {}).get("colab") or {}
     merged = copy.deepcopy(DEFAULT_COLAB_CONFIG)
     for k, v in raw.items():
-        if k == "offload" and isinstance(v, dict):
-            merged["offload"].update(v)
+        if k in ("offload", "llm") and isinstance(v, dict):
+            merged[k].update(v)
         else:
             merged[k] = copy.deepcopy(v)
     if (cfg or {}).get("compute_backend") == "local":
@@ -115,6 +179,7 @@ class ColabBridge:
         self.timeout: int = int(self.ccfg.get("timeout", 180))
         self.cooldown_seconds: float = float(self.ccfg.get("cooldown_seconds", 120))
         self.offload: dict[str, Any] = dict(self.ccfg.get("offload") or {})
+        self.llm_cfg: dict[str, Any] = dict(self.ccfg.get("llm") or {})
 
         self._lock = threading.RLock()
         self._resolved_binary: str | None = self._find_binary()
@@ -143,6 +208,7 @@ class ColabBridge:
             self.timeout = int(self.ccfg.get("timeout", 180))
             self.cooldown_seconds = float(self.ccfg.get("cooldown_seconds", 120))
             self.offload = dict(self.ccfg.get("offload") or {})
+            self.llm_cfg = dict(self.ccfg.get("llm") or {})
             self._resolved_binary = self._find_binary()
             self._cooldown_until = 0.0
 
@@ -758,6 +824,139 @@ print("{JSON_SENTINEL}" + json.dumps({{"ok": True, "text": _text, "model": _mnam
         parsed = res.get("json")
         if not parsed or not parsed.get("ok"):
             return {"ok": False, "error": "Colab ASR returned no transcript."}
+        return parsed
+
+    def generate_llm(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        model: str | None = None,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        top_p: float | None = None,
+        strip_thinking: bool | None = None,
+    ) -> dict[str, Any]:
+        """Run a Hugging Face GGUF LLM (e.g. uncensored Qwen4-35B-A3B abliterated) on the persistent Colab GPU kernel."""
+        if not self.offload.get("llm", True):
+            return {"ok": False, "error": "Colab LLM offload disabled."}
+        ready = self.ensure_session()
+        if not ready.get("ok"):
+            return ready
+
+        lcfg = dict(self.llm_cfg or {})
+        spec = resolve_colab_llm_spec(model, lcfg)
+        payload = {
+            "model": spec["model"],
+            "repo_id": spec["repo_id"],
+            "quant": spec["quant"],
+            "messages": messages,
+            "n_ctx": int(lcfg.get("n_ctx", 8192)),
+            "max_tokens": int(max_tokens if max_tokens is not None else lcfg.get("max_tokens", 512)),
+            "temperature": float(temperature if temperature is not None else lcfg.get("temperature", 0.7)),
+            "top_p": float(top_p if top_p is not None else lcfg.get("top_p", 0.9)),
+            "n_gpu_layers": int(lcfg.get("n_gpu_layers", -1)),
+            "strip_thinking": bool(strip_thinking if strip_thinking is not None else lcfg.get("strip_thinking", True)),
+        }
+        code = f"""
+import glob, json, os, re, subprocess, sys, time
+_payload = json.loads({json.dumps(json.dumps(payload))})
+try:
+    import huggingface_hub
+except ImportError:
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "huggingface_hub"])
+    import huggingface_hub
+try:
+    from llama_cpp import Llama
+except ImportError:
+    _wheel_cmd = [
+        sys.executable, "-m", "pip", "install", "-q", "llama-cpp-python",
+        "--extra-index-url", "https://abetlen.github.io/llama-cpp-python/whl/cu124",
+    ]
+    if subprocess.call(_wheel_cmd) != 0:
+        _env = dict(os.environ, CMAKE_ARGS="-DGGML_CUDA=on")
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "llama-cpp-python"], env=_env)
+    from llama_cpp import Llama
+import torch
+
+_repo_id = _payload["repo_id"]
+_quant = _payload["quant"]
+_key = (_repo_id, _quant, int(_payload["n_ctx"]))
+if globals().get("_capri_llm_key") != _key:
+    _slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", f"{{_repo_id}}__{{_quant}}")
+    _mdir = os.path.join("/content/models", _slug)
+    os.makedirs(_mdir, exist_ok=True)
+    _files = sorted(glob.glob(os.path.join(_mdir, "**", "*.gguf"), recursive=True))
+    if not _files:
+        huggingface_hub.snapshot_download(
+            repo_id=_repo_id,
+            local_dir=_mdir,
+            allow_patterns=[f"*{{_quant}}*.gguf", f"*{{_quant.lower()}}*.gguf"],
+        )
+        _files = sorted(glob.glob(os.path.join(_mdir, "**", "*.gguf"), recursive=True))
+    if not _files:
+        raise FileNotFoundError(f"No GGUF matching *{{_quant}}* in {{_repo_id}}")
+    _gguf = _files[0]
+    _file_gb = sum(os.path.getsize(f) for f in _files) / (1024 ** 3)
+    _has_cuda = torch.cuda.is_available()
+    _vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)) if _has_cuda else 0.0
+    _ngl = int(_payload["n_gpu_layers"])
+    if _ngl < 0:
+        if not _has_cuda:
+            _ngl = 0
+        elif _file_gb + 2.5 <= _vram_gb:
+            _ngl = -1
+        else:
+            # Hybrid VRAM + host RAM offload for MoE/PLE models larger than L4 24 GB VRAM
+            _ngl = max(8, int(40 * ((_vram_gb - 2.5) / max(_file_gb, 1.0))))
+    _capri_llm_model = Llama(
+        model_path=_gguf,
+        n_ctx=int(_payload["n_ctx"]),
+        n_gpu_layers=_ngl,
+        verbose=False,
+    )
+    _capri_llm_key = _key
+    _capri_llm_dev = torch.cuda.get_device_name(0) if _has_cuda else "cpu"
+    _capri_llm_vram = round(_vram_gb, 1)
+
+_t0 = time.perf_counter()
+_resp = _capri_llm_model.create_chat_completion(
+    messages=_payload["messages"],
+    max_tokens=int(_payload["max_tokens"]),
+    temperature=float(_payload["temperature"]),
+    top_p=float(_payload["top_p"]),
+)
+_elapsed = max(0.001, time.perf_counter() - _t0)
+_raw = ((_resp.get("choices") or [{{}}])[0].get("message") or {{}}).get("content") or ""
+_thinking = ""
+_reply = _raw
+if _payload.get("strip_thinking", True):
+    _m = re.search(r"<think>(.*?)</think>", _raw, flags=re.S | re.I)
+    if _m:
+        _thinking = _m.group(1).strip()
+        _reply = re.sub(r"<think>.*?</think>", "", _raw, flags=re.S | re.I).strip()
+_usage = _resp.get("usage") or {{}}
+_toks = int(_usage.get("completion_tokens") or 0)
+print("{JSON_SENTINEL}" + json.dumps({{
+    "ok": True,
+    "reply": _reply,
+    "thinking": _thinking,
+    "model": _payload["model"],
+    "repo_id": _repo_id,
+    "quant": _quant,
+    "device": _capri_llm_dev,
+    "vram_gb": _capri_llm_vram,
+    "tokens": _toks,
+    "elapsed": round(_elapsed, 2),
+    "tok_per_sec": round(_toks / _elapsed, 1) if _toks else 0.0,
+}}))
+"""
+        timeout = max(int(lcfg.get("timeout", 300)), self.timeout)
+        res = self.exec_code(code, timeout=timeout)
+        if not res.get("ok"):
+            return res
+        parsed = res.get("json")
+        if not parsed or not parsed.get("ok"):
+            return {"ok": False, "error": "Colab LLM returned no completion payload."}
         return parsed
 
     def shutdown(self) -> None:

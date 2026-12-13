@@ -18,7 +18,19 @@ colab:
     tts: true
     kev: true
     asr: true
+    llm: true
     whisper_model: large-v3-turbo
+  llm:
+    model: qwen4-35b-a3b-abliterated
+    repo_id: huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF
+    quant: IQ4_XS
+    n_ctx: 8192
+    max_tokens: 512
+    temperature: 0.7
+    top_p: 0.9
+    n_gpu_layers: -1
+    strip_thinking: true
+    timeout: 300
 paths:
   db: data/capri.sqlite
   engrams_dir: engrams

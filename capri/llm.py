@@ -245,6 +245,36 @@ def check(cfg: dict[str, Any]) -> dict[str, Any]:
             "detail": st.get("detail", "AirLLM status unavailable."),
         }
 
+    if provider == "colab_llm":
+        from capri.colab_bridge import get_colab_bridge, resolve_colab_llm_spec
+
+        bridge = get_colab_bridge(cfg)
+        spec = resolve_colab_llm_spec(model, bridge.llm_cfg)
+        if not bridge.is_installed():
+            return {
+                "ok": False,
+                "provider": "colab_llm",
+                "model": spec["model"],
+                "detail": "Colab CLI (`colab`) not found. Install with `uv tool install google-colab-cli`.",
+            }
+        if not bridge.enabled:
+            return {
+                "ok": False,
+                "provider": "colab_llm",
+                "model": spec["model"],
+                "detail": "Google Colab offload disabled (`compute_backend: local`).",
+            }
+        state_lbl = "active" if bridge.is_session_active() else "standby"
+        return {
+            "ok": True,
+            "provider": "colab_llm",
+            "model": spec["model"],
+            "repo_id": spec["repo_id"],
+            "quant": spec["quant"],
+            "gpu": bridge.gpu,
+            "detail": f"Colab LLM ready ({spec['repo_id']} [{spec['quant']}] on {bridge.gpu}, {state_lbl})",
+        }
+
     return {"ok": False, "provider": provider, "model": model, "detail": f"Unknown provider: {provider}"}
 
 
@@ -413,6 +443,55 @@ def generate_reply(
             return _unpack(raw, "openai_compat", model)
         except Exception as exc:
             return _deterministic_fallback(user_text, cfg, i18n, reason=f"Local server unavailable ({exc})")
+
+    if provider == "colab_llm":
+        from capri.colab_bridge import get_colab_bridge
+
+        bridge = get_colab_bridge(cfg)
+        colab_model = model if model and model not in ("gemini-4-hydrogen-low", "haiku") else None
+        cb_res = bridge.generate_llm(messages, model=colab_model)
+        if cb_res.get("ok"):
+            used = str(cb_res.get("model") or colab_model or "qwen4-35b-a3b-abliterated")
+            out = _unpack(str(cb_res.get("reply") or ""), "colab_llm", used)
+            out["thinking"] = cb_res.get("thinking", "")
+            out["tokens"] = cb_res.get("tokens", 0)
+            out["elapsed"] = cb_res.get("elapsed", 0.0)
+            out["tok_per_sec"] = cb_res.get("tok_per_sec", 0.0)
+            out["device"] = cb_res.get("device", "")
+            return out
+
+        cb_err = str(cb_res.get("error") or "Colab LLM unavailable")
+        fb_prov = str(cfg.get("llm_fallback_provider", "")).lower()
+        fb_model = str(cfg.get("llm_fallback_model", ""))
+        if fb_prov == "agy_cli":
+            try:
+                raw = _call_agy_cli(
+                    system_prompt, recent_history, user_text, fb_model or "gemini-4-hydrogen-low", cfg,
+                    image_path=image_path, on_partial=on_partial,
+                )
+                res = _unpack(raw, "agy_cli", fb_model or "gemini-4-hydrogen-low")
+                res["fallback_from"] = "colab_llm"
+                return res
+            except Exception as fb_exc:
+                return _deterministic_fallback(
+                    user_text, cfg, i18n,
+                    reason=f"Colab LLM unavailable ({cb_err}); agy fallback unavailable ({fb_exc})",
+                )
+        if fb_prov == "claude_cli":
+            try:
+                raw = _call_claude_cli(
+                    system_prompt, recent_history, user_text, fb_model or "haiku", cfg,
+                    image_path=image_path, on_partial=on_partial,
+                )
+                res = _unpack(raw, "claude_cli", fb_model or "haiku")
+                res["fallback_from"] = "colab_llm"
+                return res
+            except Exception as fb_exc:
+                return _deterministic_fallback(
+                    user_text, cfg, i18n,
+                    reason=f"Colab LLM unavailable ({cb_err}); Claude fallback unavailable ({fb_exc})",
+                )
+        return _deterministic_fallback(user_text, cfg, i18n, reason=f"Colab LLM unavailable ({cb_err})")
 
     if provider == "airllm":
         from capri.airllm_bridge import get_airllm_bridge

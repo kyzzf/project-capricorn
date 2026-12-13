@@ -209,3 +209,59 @@ def test_colab_kev_and_viewer_api_endpoints(tmp_path: Path):
     finally:
         viewer.stop()
         colab_bridge.reset_colab_bridge()
+
+
+def test_colab_llm_preset_and_brain_provider(tmp_path: Path):
+    from capri import llm
+
+    colab_bridge.reset_colab_bridge()
+    spec = colab_bridge.resolve_colab_llm_spec("qwen4-35b-a3b-abliterated")
+    assert spec["repo_id"] == "huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF"
+    assert spec["quant"] == "IQ4_XS"
+
+    custom = colab_bridge.resolve_colab_llm_spec("Abiray/Qwen3.5-9B-abliterated-GGUF:Q5_K_M")
+    assert custom["repo_id"] == "Abiray/Qwen3.5-9B-abliterated-GGUF"
+    assert custom["quant"] == "Q5_K_M"
+
+    cfg = load_config()
+    cfg["llm_provider"] = "colab_llm"
+    cfg["model"] = "qwen4-35b-a3b-abliterated"
+    cfg["llm_fallback_provider"] = ""
+    bridge = colab_bridge.get_colab_bridge(cfg)
+    bridge._resolved_binary = "/usr/local/bin/colab"
+
+    chk = llm.check(cfg)
+    assert chk["ok"] is True
+    assert chk["provider"] == "colab_llm"
+    assert "Huihui-Qwen4-35B-A3B-abliterated-GGUF" in chk["detail"]
+
+    def fake_run(cmd, **kwargs):
+        if "new" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "[colab] Session READY.\n", "")
+        if "exec" in cmd:
+            payload = {
+                "ok": True,
+                "reply": "[mood:mischievous] Uncensored Qwen4 online from Colab GPU, Maxi.",
+                "thinking": "checking mood tag",
+                "model": "qwen4-35b-a3b-abliterated",
+                "repo_id": "huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF",
+                "quant": "IQ4_XS",
+                "device": "NVIDIA L4",
+                "vram_gb": 22.5,
+                "tokens": 14,
+                "elapsed": 0.42,
+                "tok_per_sec": 33.3,
+            }
+            return subprocess.CompletedProcess(cmd, 0, f"{JSON_SENTINEL}{json.dumps(payload)}\n", "")
+        return subprocess.CompletedProcess(cmd, 0, "ok\n", "")
+
+    try:
+        with patch("capri.colab_bridge.subprocess.run", side_effect=fake_run):
+            reply = llm.generate_reply(user_text="hello", cfg=cfg, history=[])
+        assert reply["provider"] == "colab_llm"
+        assert reply["model"] == "qwen4-35b-a3b-abliterated"
+        assert reply["mood"] == "mischievous"
+        assert "Uncensored Qwen4" in reply["text"]
+        assert reply["device"] == "NVIDIA L4"
+    finally:
+        colab_bridge.reset_colab_bridge()
