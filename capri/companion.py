@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from capri import asr, fast_replies, kev_engine, llm, tts, vision, voice_cache
+from capri.airllm_bridge import AirLLMBridge, get_airllm_bridge
 from capri.colab_bridge import ColabBridge, get_colab_bridge
 from capri.config import load_config, resolve_path, update_config_files
 from capri.core.blackwall import classify_action_risk
@@ -44,6 +45,7 @@ class CapriCompanion:
         self.store = CapriStore(resolved_db)
         self.t3 = t3_bridge or T3Bridge(cfg)
         self.colab: ColabBridge = get_colab_bridge(cfg)
+        self.airllm: AirLLMBridge = get_airllm_bridge(cfg)
         self.orchestrator = CapriOrchestrator(
             self.store,
             t3_bridge=self.t3,
@@ -110,6 +112,7 @@ class CapriCompanion:
             "store": self.store,
             "t3": self.t3,
             "colab": self.colab,
+            "airllm": self.airllm,
             "config": self.cfg,
             "i18n": self.i18n,
             "trigger_animation": self.trigger_animation,
@@ -167,6 +170,7 @@ class CapriCompanion:
         self.cfg = update_config_files(updates, config_dir=cdir) if updates else load_config(cdir)
         llm.reset_provider_cooldown()
         self.colab.refresh_config(self.cfg)
+        self.airllm.refresh_config(self.cfg)
         self.i18n.reload(self.cfg.get("language", "en"))
         self._merge_kit_languages()
         return self.cfg
@@ -199,6 +203,7 @@ class CapriCompanion:
             "kev": kev_engine.check(self.cfg),
             "tts": tts.check(self.cfg),
             "colab": self.colab.status(check_remote=False),
+            "airllm": self.airllm.status(check_remote=False),
             "t3": self.t3.status(),
         }
 
@@ -273,6 +278,11 @@ class CapriCompanion:
                 "colab_offload_tts": bool(self.colab.offload.get("tts", True)),
                 "colab_offload_kev": bool(self.colab.offload.get("kev", True)),
                 "colab_offload_asr": bool(self.colab.offload.get("asr", True)),
+                "airllm_mode": self.airllm.mode,
+                "airllm_model": self.airllm.model,
+                "airllm_compression": self.airllm.compression,
+                "airllm_connected": bool(self.airllm._connected),
+                "airllm_remote_url": self.airllm.remote_url,
                 "llm_provider": self.cfg.get("llm_provider", "agy_cli"),
                 "model": self.cfg.get("model", "gemini-4-hydrogen-low"),
                 "llm_fallback_provider": self.cfg.get("llm_fallback_provider", "claude_cli"),
@@ -300,6 +310,7 @@ class CapriCompanion:
             },
             "kev": kev_engine.status_summary(self.cfg),
             "colab": self.colab.summary(),
+            "airllm": self.airllm.summary(),
             "resources": {
                 "rss_mb": self._process_rss_mb(),
             },
@@ -743,6 +754,142 @@ class CapriCompanion:
                 return {"reply": t("replies.colab_error", error=res.get("error")), "mood": "sad", "state": "error", "data": res}
             out = (res.get("stdout") or "Done.").strip()[:280]
             return {"reply": t("replies.colab_exec_ok", output=out), "mood": "happy", "animation": "happy_hop", "state": "completed", "data": res}
+
+        if kind == "airllm_status":
+            check_remote = parsed.arg.strip().lower() in ("probe", "remote")
+            st = self.airllm.status(check_remote=check_remote)
+            if st.get("ok"):
+                return {"reply": t("replies.airllm_status", detail=st.get("detail", "")), "mood": "happy", "animation": "wave", "state": "completed", "data": st}
+            return {"reply": t("replies.airllm_error", error=st.get("detail") or st.get("error")), "mood": "sad", "state": "warning", "data": st}
+
+        if kind == "airllm_list":
+            snap = self.airllm.summary()
+            models = snap.get("models") or []
+            items = [
+                f"{m['id']} [{'installed' if m.get('installed') else 'not downloaded'}]"
+                for m in models
+            ]
+            return {
+                "reply": t("replies.airllm_list", summary=", ".join(items) or "none"),
+                "mood": "relaxed",
+                "state": "completed",
+                "data": snap,
+            }
+
+        if kind == "airllm_connect":
+            tokens = parsed.arg.split()
+            target_model = None
+            target_comp = None
+            for tok in tokens:
+                low = tok.lower()
+                if low in ("4bit", "8bit", "none"):
+                    target_comp = low
+                elif not target_model:
+                    target_model = tok
+            self.set_avatar_state("dispatching", mood="mischievous", animation="t3_hack")
+            res = self.airllm.connect(model=target_model, compression=target_comp, async_load=False)
+            if not res.get("ok"):
+                return {"reply": t("replies.airllm_error", error=res.get("error")), "mood": "sad", "state": "error", "data": res}
+            if res.get("loading"):
+                return {
+                    "reply": t("replies.airllm_loading", model=res.get("model", self.airllm.model)),
+                    "mood": "thinking",
+                    "animation": "thinking",
+                    "state": "executing",
+                    "data": res,
+                }
+            used_model = str(res.get("model") or target_model or self.airllm.model)
+            used_comp = str(res.get("compression") or target_comp or self.airllm.compression)
+            self.store.record_audit("airllm.connect", "ok", f"Loaded AirLLM {used_model} ({used_comp})")
+            return {
+                "reply": t("replies.airllm_connected", model=used_model, compression=used_comp),
+                "mood": "happy",
+                "animation": "happy_hop",
+                "state": "completed",
+                "data": res,
+            }
+
+        if kind == "airllm_disconnect":
+            res = self.airllm.disconnect()
+            if not res.get("ok"):
+                return {"reply": t("replies.airllm_error", error=res.get("error")), "mood": "sad", "state": "error", "data": res}
+            self.store.record_audit("airllm.disconnect", "ok", "Unloaded AirLLM model")
+            return {"reply": t("replies.airllm_disconnected"), "mood": "relaxed", "animation": "wave", "state": "completed", "data": res}
+
+        if kind == "airllm_prepare":
+            arg_str = parsed.arg.strip()
+            if not arg_str:
+                return {"reply": t("replies.airllm_prepare_prompt"), "mood": "thinking", "state": "awaiting_input"}
+            tokens = arg_str.split()
+            target_model = None
+            target_comp = None
+            for tok in tokens:
+                low = tok.lower()
+                if low in ("4bit", "8bit", "none"):
+                    target_comp = low
+                elif not target_model:
+                    target_model = tok
+            self.set_avatar_state("dispatching", mood="mischievous", animation="t3_hack")
+            res = self.airllm.start_prepare(model=target_model, compression=target_comp)
+            if not res.get("ok"):
+                return {"reply": t("replies.airllm_error", error=res.get("error")), "mood": "sad", "state": "error", "data": res}
+            pj = res.get("prepare_job") or {}
+            self.store.record_audit("airllm.prepare", "started", f"Preparing {pj.get('model')} ({pj.get('compression')})")
+            return {
+                "reply": t("replies.airllm_prepare_started", model=pj.get("model", target_model or self.airllm.model), compression=pj.get("compression", self.airllm.compression)),
+                "mood": "happy",
+                "animation": "t3_hack",
+                "state": "executing",
+                "data": res,
+            }
+
+        if kind == "airllm_use":
+            arg_str = parsed.arg.strip()
+            if arg_str.lower() in ("off", "disable", "false", "back", "reset"):
+                self.reload_config({"app": {"brain": {"provider": "agy_cli", "model": "gemini-4-hydrogen-low"}}})
+                self.store.record_audit("airllm.use_brain", "disabled", "Restored brain to agy_cli/gemini-4-hydrogen-low")
+                return {
+                    "reply": t("replies.airllm_use_disabled", provider="agy_cli", model="gemini-4-hydrogen-low"),
+                    "mood": "relaxed",
+                    "animation": "wave",
+                    "state": "completed",
+                }
+            model_choice = arg_str or self.airllm.model or "deepseek-r1-32b"
+            self.reload_config({
+                "app": {
+                    "brain": {"provider": "airllm", "model": model_choice},
+                    "airllm": {"model": model_choice},
+                }
+            })
+            self.store.record_audit("airllm.use_brain", "ok", f"Switched brain to airllm/{model_choice}")
+            return {
+                "reply": t("replies.airllm_use_enabled", model=model_choice),
+                "mood": "happy",
+                "animation": "happy_hop",
+                "state": "completed",
+            }
+
+        if kind == "airllm_ask":
+            prompt_txt = parsed.arg.strip()
+            if not prompt_txt:
+                return {"reply": t("replies.airllm_ask_prompt"), "mood": "thinking", "state": "awaiting_input"}
+            self.set_avatar_state("thinking", mood="thinking", subtitle=t("ui.thinking"), animation="thinking")
+            res = self.airllm.ask(prompt_txt, system_prompt="You are a concise, accurate assistant.")
+            if not res.get("ok"):
+                return {"reply": t("replies.airllm_error", error=res.get("error")), "mood": "sad", "state": "error", "data": res}
+            return {
+                "reply": t(
+                    "replies.airllm_ask_ok",
+                    reply=res.get("reply", ""),
+                    model=res.get("model", self.airllm.model),
+                    tokens=res.get("tokens", 0),
+                    elapsed=res.get("elapsed", 0.0),
+                ),
+                "mood": "happy",
+                "animation": "wave",
+                "state": "completed",
+                "data": res,
+            }
 
         if kind == "t3_status":
             st = self.t3.status()

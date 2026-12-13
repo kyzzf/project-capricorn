@@ -30,7 +30,11 @@ def parse_command(raw_input: str) -> ParsedCommand:
     if not trimmed:
         return ParsedCommand(kind="chat", arg="")
 
-    # Explicit /colab, /capri or /t3 slash commands
+    # Explicit /airllm, /colab, /capri or /t3 slash commands
+    if re.match(r"^/airllm\b", trimmed, re.I):
+        rest = re.sub(r"^/airllm\b", "", trimmed, flags=re.I).strip()
+        return _parse_airllm_subcommand(rest)
+
     if re.match(r"^/colab\b", trimmed, re.I):
         rest = re.sub(r"^/colab\b", "", trimmed, flags=re.I).strip()
         return _parse_colab_subcommand(rest)
@@ -50,6 +54,8 @@ def parse_command(raw_input: str) -> ParsedCommand:
             return _parse_t3_subcommand(arg)
         if sub == "colab":
             return _parse_colab_subcommand(arg)
+        if sub == "airllm":
+            return _parse_airllm_subcommand(arg)
         mapping = {
             "status": "status",
             "queue": "queue",
@@ -148,6 +154,29 @@ def _parse_colab_subcommand(arg: str) -> ParsedCommand:
     if sub == "url":
         return ParsedCommand(kind="colab_url")
     return ParsedCommand(kind="colab_exec", arg=arg)
+
+
+def _parse_airllm_subcommand(arg: str) -> ParsedCommand:
+    if not arg:
+        return ParsedCommand(kind="airllm_status")
+    parts = arg.split(None, 1)
+    sub = parts[0].lower()
+    rest = parts[1].strip() if len(parts) > 1 else ""
+    if sub in ("status", "ping", "probe"):
+        return ParsedCommand(kind="airllm_status", arg=rest or (sub if sub == "probe" else ""))
+    if sub in ("list", "models", "ls"):
+        return ParsedCommand(kind="airllm_list")
+    if sub in ("connect", "load", "start"):
+        return ParsedCommand(kind="airllm_connect", arg=rest)
+    if sub in ("disconnect", "unload", "stop"):
+        return ParsedCommand(kind="airllm_disconnect")
+    if sub in ("prepare", "split", "setup", "download"):
+        return ParsedCommand(kind="airllm_prepare", arg=rest)
+    if sub in ("use", "brain"):
+        return ParsedCommand(kind="airllm_use", arg=rest)
+    if sub == "ask":
+        return ParsedCommand(kind="airllm_ask", arg=rest)
+    return ParsedCommand(kind="airllm_ask", arg=arg)
 
 
 def _parse_t3_subcommand(arg: str) -> ParsedCommand:

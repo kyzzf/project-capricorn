@@ -6,9 +6,40 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
   let cachedT3Threads = null;
   let cachedT3Detail = null;
   let cachedColabOut = '';
+  let cachedAirllmAsk = null;
+  let cachedAirllmOut = '';
+  let showAirllmLogs = false;
+  let airllmPollTimer = null;
   let editingKit = null; // { kind, id, script }
   let micRecording = false;
   let mikoshiQuery = '';
+
+  function stopAirllmPoll() {
+    if (airllmPollTimer) {
+      clearInterval(airllmPollTimer);
+      airllmPollTimer = null;
+    }
+  }
+
+  function syncAirllmPoll(state) {
+    const al = state?.airllm || {};
+    const needPoll = activeTab === 'airllm' && drawerEl.classList.contains('open') && (al.loading || al.prepare_job?.running);
+    if (!needPoll) {
+      stopAirllmPoll();
+      return;
+    }
+    if (!airllmPollTimer) {
+      airllmPollTimer = setInterval(() => {
+        if (!drawerEl.classList.contains('open') || activeTab !== 'airllm') {
+          stopAirllmPoll();
+          return;
+        }
+        const ae = document.activeElement;
+        if (ae && bodyEl.contains(ae) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName)) return;
+        refreshState();
+      }, 1500);
+    }
+  }
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -30,7 +61,7 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
   function renderTabs() {
     titleEl.textContent = tr('ui.console_title');
     closeBtnEl.textContent = tr('ui.close');
-    const order = ['chat', 't3', 'colab', 'kits', 'queue', 'mikoshi', 'blackwall', 'settings'];
+    const order = ['chat', 't3', 'colab', 'airllm', 'kits', 'queue', 'mikoshi', 'blackwall', 'settings'];
     tabsEl.innerHTML = order
       .map((id) => `<button class="tab-btn ${activeTab === id ? 'active' : ''}" data-tab="${id}">${esc(tr(`ui.tabs.${id}`))}</button>`)
       .join('');
@@ -52,6 +83,7 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
     const state = getState();
     if (!state) return;
     renderTabs();
+    syncAirllmPoll(state);
 
     if (activeTab === 'chat') {
       const cs = state.config_summary || {};
@@ -63,6 +95,10 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
       const colabShort = colab.enabled
         ? ` · Colab: ${colab.tpu || colab.gpu || 'CPU'} (${colab.session_active ? 'active' : (colab.installed ? 'standby' : 'cli missing')})`
         : '';
+      const al = state.airllm || {};
+      const airllmShort = al.connected
+        ? ` · AirLLM: ${al.active_model || al.model} (connected)`
+        : (cs.llm_provider === 'airllm' ? ` · AirLLM: ${al.model} (standby)` : '');
       const rssMb = state.resources?.rss_mb;
       const t3Label = state.t3_available ? tr('ui.t3_connected') : tr('ui.t3_offline');
       const msgs = (state.messages || []).slice(-18).map((m) =>
@@ -72,7 +108,7 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
       bodyEl.innerHTML = `
         <div class="card">
           <h4>${esc(tr('ui.chat_tab.quick_title'))}</h4>
-          <div class="meta">${esc(tr('ui.chat_tab.runtime_fmt', { provider: cs.llm_provider, model: cs.model, tts: cs.tts_muted ? `${cs.tts} (muted)` : cs.tts, kit_count: (state.kits || []).length, t3_state: t3Label }))}${colabShort}${kevShort}${cs.communication_style ? ` · Style: ${esc(cs.communication_style)}` : ''}${rssMb ? ` · RAM: ${esc(rssMb)} MB` : ''}</div>
+          <div class="meta">${esc(tr('ui.chat_tab.runtime_fmt', { provider: cs.llm_provider, model: cs.model, tts: cs.tts_muted ? `${cs.tts} (muted)` : cs.tts, kit_count: (state.kits || []).length, t3_state: t3Label }))}${colabShort}${airllmShort}${kevShort}${cs.communication_style ? ` · Style: ${esc(cs.communication_style)}` : ''}${rssMb ? ` · RAM: ${esc(rssMb)} MB` : ''}</div>
           <div class="row">
             <button class="btn-sm ${micRecording ? 'danger' : ''}" id="c-mic">${esc(micRecording ? tr('ui.chat_tab.stop_btn') : tr('ui.chat_tab.voice_btn'))}</button>
             <button class="btn-sm" id="c-tp">⚡ Teleport</button>
@@ -257,6 +293,316 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
         const packages = bodyEl.querySelector('#cb-pkgs').value.trim();
         if (!packages) return;
         runApi('/api/colab/install', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ packages }) });
+      };
+      return;
+    }
+
+    if (activeTab === 'airllm') {
+      const al = state.airllm || {};
+      const cs = state.config_summary || {};
+      const models = al.models || [];
+      const prep = al.prepare_job || {};
+      const jobs = al.recent_jobs || [];
+      const logs = al.worker_logs || [];
+      const isBrain = cs.llm_provider === 'airllm';
+
+      const statusBadge = al.loading
+        ? `LOADING · ${al.loading_model || al.model}`
+        : al.connected
+          ? `CONNECTED · ${al.active_model || al.model} (${al.active_compression || al.compression})`
+          : al.mode === 'remote'
+            ? (al.remote_url ? `REMOTE STANDBY · ${al.remote_url}` : 'REMOTE URL NOT SET')
+            : al.airllm_installed
+              ? `READY · ${al.layout} (${models.filter((m) => m.installed).length} shard pack(s))`
+              : `STANDBY · ${al.layout} (install [airllm] or link airllm-local)`;
+
+      const deviceBadge = al.cuda_available
+        ? `${al.device_name || 'CUDA'}${al.vram_total_gb ? ` (${al.vram_total_gb} GB VRAM)` : ''}`
+        : (al.device_name || 'cpu');
+
+      const presetOpts = models.map((m) =>
+        `<option value="${esc(m.id)}" ${m.id === (al.model || 'deepseek-r1-32b') ? 'selected' : ''}>${esc(m.id)} — ${esc(m.repo_id)} [${m.installed ? esc(tr('ui.airllm_tab.installed_badge')) : esc(tr('ui.airllm_tab.missing_badge'))}]</option>`
+      ).join('');
+      const hasModelOpt = models.some((m) => m.id === al.model);
+
+      const prepHtml = (prep.running || (prep.stage && prep.stage !== 'idle'))
+        ? `<div class="card" style="margin-top:8px;margin-bottom:0;border-color:${prep.running ? 'var(--cyan)' : (prep.error ? 'var(--pink)' : 'var(--border)')}">
+            <div class="row" style="justify-content:space-between;margin-top:0">
+              <span><strong>${esc(prep.model || '')}</strong> <span class="status-tag">${esc(prep.stage || 'idle')}</span></span>
+              <span class="meta">${esc(prep.percent ?? 0)}% (${esc(prep.completed_layers ?? 0)}/${esc(prep.total_layers ?? 0)})</span>
+            </div>
+            <div style="height:6px;background:rgba(255,255,255,0.08);border-radius:4px;margin-top:6px;overflow:hidden">
+              <div style="height:100%;width:${Math.max(0, Math.min(100, Number(prep.percent || 0)))}%;background:var(--green)"></div>
+            </div>
+            ${prep.shard ? `<div class="meta" style="margin-top:4px">${esc(prep.shard)}</div>` : ''}
+            ${prep.error ? `<div class="meta" style="color:var(--pink);margin-top:4px">${esc(prep.error)}</div>` : ''}
+            ${prep.running ? `<div class="row"><button class="btn-sm danger" id="al-prep-cancel">${esc(tr('ui.airllm_tab.cancel_prepare_btn'))}</button></div>` : ''}
+          </div>`
+        : '';
+
+      const modelRows = models.map((m) => `
+        <div class="row" style="justify-content:space-between;padding:5px 0;border-top:1px solid rgba(255,255,255,0.06)">
+          <div style="flex:1;min-width:0">
+            <div><strong>${esc(m.id)}</strong> <span class="status-tag">${m.installed ? `${esc(tr('ui.airllm_tab.installed_badge'))}${m.size_gb ? ` · ${esc(m.size_gb)} GB` : ''}` : esc(tr('ui.airllm_tab.missing_badge'))}</span></div>
+            <div class="meta">${esc(m.repo_id)}${m.variants?.length ? ` · ${esc(m.variants.join(', '))}` : ''}</div>
+          </div>
+          <div class="row" style="margin-top:0">
+            <button class="btn-sm" data-al-select="${esc(m.id)}">${esc(tr('ui.airllm_tab.select_btn'))}</button>
+            <button class="btn-sm" data-al-prepare="${esc(m.id)}">${esc(tr('ui.airllm_tab.prepare_btn'))}</button>
+          </div>
+        </div>`).join('');
+
+      const askHtml = cachedAirllmAsk
+        ? `<div style="margin-top:8px">
+            ${cachedAirllmAsk.ok
+              ? `<div class="msg assistant">${esc(cachedAirllmAsk.reply || '')}</div>
+                 <div class="meta">${esc(cachedAirllmAsk.model || '')} · ${esc(cachedAirllmAsk.tokens ?? 0)} tok · ${esc(cachedAirllmAsk.elapsed ?? 0)}s (${esc(cachedAirllmAsk.sec_per_tok ?? 0)} s/tok)${cachedAirllmAsk.peak_vram_gb ? ` · VRAM: ${esc(cachedAirllmAsk.peak_vram_gb)} GB` : ''}</div>
+                 ${cachedAirllmAsk.thinking ? `<details style="margin-top:6px"><summary class="meta">${esc(tr('ui.airllm_tab.thinking_trace_label'))}</summary><pre class="meta" style="white-space:pre-wrap;max-height:150px;overflow:auto;margin-top:4px">${esc(cachedAirllmAsk.thinking)}</pre></details>` : ''}`
+              : `<div class="meta" style="color:var(--pink)">${esc(cachedAirllmAsk.error || 'Error')}</div>`}
+          </div>`
+        : '';
+
+      bodyEl.innerHTML = `
+        <div class="card">
+          <h4>${esc(tr('ui.airllm_tab.title'))}</h4>
+          <div class="meta">${esc(tr('ui.airllm_tab.subtitle'))}</div>
+          <div class="meta" style="margin-top:6px"><strong>${esc(tr('ui.airllm_tab.status_label'))}:</strong> ${esc(statusBadge)}</div>
+          <div class="meta"><strong>${esc(tr('ui.airllm_tab.device_label'))}:</strong> ${esc(deviceBadge)} · <strong>${esc(tr('ui.airllm_tab.layout_label'))}:</strong> ${esc(al.layout || 'standalone')} · <strong>${esc(tr('ui.airllm_tab.disk_label'))}:</strong> ${esc(al.free_gb ?? 0)} GB</div>
+          ${al.last_error ? `<div class="meta" style="color:var(--pink);margin-top:4px">${esc(al.last_error)}</div>` : ''}
+
+          <div class="meta" style="margin-top:8px">${esc(tr('ui.airllm_tab.mode_label'))}</div>
+          <select class="field" id="al-mode">
+            <option value="local" ${al.mode !== 'remote' ? 'selected' : ''}>${esc(tr('ui.airllm_tab.mode_local'))}</option>
+            <option value="remote" ${al.mode === 'remote' ? 'selected' : ''}>${esc(tr('ui.airllm_tab.mode_remote'))}</option>
+          </select>
+
+          <div id="al-local-fields" style="display:${al.mode === 'remote' ? 'none' : 'block'}">
+            <div class="meta" style="margin-top:6px">${esc(tr('ui.airllm_tab.repo_path_label'))}</div>
+            <input class="field" id="al-repo" value="${esc(al.repo_path || '')}" placeholder="${esc(tr('ui.airllm_tab.repo_path_placeholder'))}" />
+            <div class="meta" style="margin-top:6px">${esc(tr('ui.airllm_tab.storage_dir_label'))}</div>
+            <input class="field" id="al-storage" value="${esc(al.storage_dir || 'models/airllm')}" />
+            <div class="meta" style="margin-top:6px">${esc(tr('ui.airllm_tab.python_path_label'))}</div>
+            <input class="field" id="al-python" value="${esc(al.python_path || '')}" placeholder="${esc(tr('ui.airllm_tab.python_path_placeholder'))}" />
+          </div>
+
+          <div id="al-remote-fields" style="display:${al.mode === 'remote' ? 'block' : 'none'}">
+            <div class="meta" style="margin-top:6px">${esc(tr('ui.airllm_tab.remote_url_label'))}</div>
+            <input class="field" id="al-remote-url" value="${esc(al.remote_url || '')}" placeholder="${esc(tr('ui.airllm_tab.remote_url_placeholder'))}" />
+            <div class="meta" style="margin-top:6px">${esc(tr('ui.airllm_tab.serve_hint'))}</div>
+            <pre class="meta" style="white-space:pre-wrap;background:rgba(0,0,0,0.4);padding:6px;border-radius:6px;margin:4px 0 0">${esc(al.serve_command || '')}</pre>
+          </div>
+
+          <div class="row" style="margin-top:8px">
+            <div style="flex:1;min-width:110px">
+              <div class="meta">${esc(tr('ui.airllm_tab.compression_label'))}</div>
+              <select class="field" id="al-comp">
+                ${['4bit', '8bit', 'none'].map((c) => `<option value="${c}" ${c === (al.compression || '4bit') ? 'selected' : ''}>${c}</option>`).join('')}
+              </select>
+            </div>
+            <div style="flex:1;min-width:95px">
+              <div class="meta">${esc(tr('ui.airllm_tab.max_tokens_label'))}</div>
+              <input class="field" id="al-max-tok" type="number" min="16" max="4096" value="${esc(al.max_new_tokens ?? 256)}" />
+            </div>
+            <div style="flex:1;min-width:95px">
+              <div class="meta">${esc(tr('ui.airllm_tab.max_seq_len_label'))}</div>
+              <input class="field" id="al-seq-len" type="number" min="128" max="8192" step="128" value="${esc(al.max_seq_len ?? 1024)}" />
+            </div>
+          </div>
+
+          <div class="row" style="margin-top:6px">
+            <label class="meta"><input type="checkbox" id="al-low-vram" ${al.low_vram ? 'checked' : ''} /> ${esc(tr('ui.airllm_tab.low_vram_label'))}</label>
+          </div>
+          <div class="row" style="margin-top:4px">
+            <label class="meta"><input type="checkbox" id="al-profile" ${al.profile ? 'checked' : ''} /> ${esc(tr('ui.airllm_tab.profile_label'))}</label>
+          </div>
+          <div class="row" style="margin-top:4px">
+            <label class="meta"><input type="checkbox" id="al-strip-think" ${al.strip_thinking !== false ? 'checked' : ''} /> ${esc(tr('ui.airllm_tab.strip_think_label'))}</label>
+          </div>
+          <div class="row" style="margin-top:4px">
+            <label class="meta"><input type="checkbox" id="al-auto-conn" ${al.auto_connect ? 'checked' : ''} /> ${esc(tr('ui.airllm_tab.auto_connect_label'))}</label>
+          </div>
+
+          <div class="row" style="margin-top:8px">
+            <button class="btn-sm" id="al-save">${esc(tr('ui.airllm_tab.save_btn'))}</button>
+            <button class="btn-sm" id="al-probe">${esc(tr('ui.airllm_tab.probe_btn'))}</button>
+            <button class="btn-sm" id="al-connect">${esc(tr('ui.airllm_tab.connect_btn'))}</button>
+            <button class="btn-sm danger" id="al-disconnect">${esc(tr('ui.airllm_tab.disconnect_btn'))}</button>
+            <button class="btn-sm ${isBrain ? 'danger' : ''}" id="al-use-brain">${esc(isBrain ? tr('ui.airllm_tab.restore_brain_btn') : tr('ui.airllm_tab.use_brain_btn'))}</button>
+          </div>
+          ${cachedAirllmOut ? `<pre class="meta" style="white-space:pre-wrap;margin-top:8px">${esc(cachedAirllmOut)}</pre>` : ''}
+        </div>
+
+        <div class="card">
+          <h4>${esc(tr('ui.airllm_tab.models_title'))}</h4>
+          <div class="meta">${esc(tr('ui.airllm_tab.model_label'))}</div>
+          <select class="field" id="al-model">
+            ${hasModelOpt ? '' : `<option value="${esc(al.model || '')}" selected>${esc(al.model || '')}</option>`}
+            ${presetOpts}
+          </select>
+          <input class="field" id="al-custom-model" placeholder="${esc(tr('ui.airllm_tab.custom_model_placeholder'))}" />
+          <div class="row" style="margin-top:6px">
+            <label class="meta"><input type="checkbox" id="al-del-orig" ${al.delete_original !== false ? 'checked' : ''} /> ${esc(tr('ui.airllm_tab.delete_orig_label'))}</label>
+          </div>
+          <div class="row" style="margin-top:6px">
+            <button class="btn-sm" id="al-prep-custom">${esc(tr('ui.airllm_tab.prepare_btn'))}</button>
+          </div>
+          ${prepHtml}
+          <div style="margin-top:8px">${modelRows}</div>
+        </div>
+
+        <div class="card">
+          <h4>${esc(tr('ui.airllm_tab.ask_title'))}</h4>
+          <textarea class="field" id="al-prompt" rows="3" placeholder="${esc(tr('ui.airllm_tab.ask_placeholder'))}"></textarea>
+          <div class="row">
+            <label class="meta"><input type="checkbox" id="al-ask-speak" /> ${esc(tr('ui.airllm_tab.ask_speak_label'))}</label>
+            <button class="btn-sm" id="al-ask-btn">${esc(tr('ui.airllm_tab.ask_btn'))}</button>
+          </div>
+          ${askHtml}
+        </div>
+
+        <div class="card">
+          <h4>${esc(tr('ui.airllm_tab.jobs_title'))}</h4>
+          ${jobs.map((j) => `<div class="meta">${j.ok ? '✓' : '✗'} <strong>${esc(j.kind)}</strong> (${esc(j.latency_ms)} ms) — ${esc(j.detail)}</div>`).join('') || `<div class="meta">${esc(tr('ui.airllm_tab.jobs_empty'))}</div>`}
+          <div class="row"><button class="btn-sm" id="al-toggle-logs">${esc(tr('ui.airllm_tab.logs_toggle'))} (${logs.length})</button></div>
+          ${showAirllmLogs ? `<pre class="meta" style="white-space:pre-wrap;max-height:140px;overflow:auto;margin-top:6px">${esc(logs.join('\n') || '(empty)')}</pre>` : ''}
+        </div>
+      `;
+
+      const collectConfig = () => {
+        const customModel = bodyEl.querySelector('#al-custom-model').value.trim();
+        const selectedModel = customModel || bodyEl.querySelector('#al-model').value;
+        return {
+          mode: bodyEl.querySelector('#al-mode').value,
+          repo_path: bodyEl.querySelector('#al-repo').value.trim(),
+          storage_dir: bodyEl.querySelector('#al-storage').value.trim() || 'models/airllm',
+          python_path: bodyEl.querySelector('#al-python').value.trim(),
+          remote_url: bodyEl.querySelector('#al-remote-url').value.trim(),
+          model: selectedModel,
+          compression: bodyEl.querySelector('#al-comp').value,
+          max_new_tokens: parseInt(bodyEl.querySelector('#al-max-tok').value, 10) || 256,
+          max_seq_len: parseInt(bodyEl.querySelector('#al-seq-len').value, 10) || 1024,
+          low_vram: bodyEl.querySelector('#al-low-vram').checked,
+          profile: bodyEl.querySelector('#al-profile').checked,
+          strip_thinking: bodyEl.querySelector('#al-strip-think').checked,
+          auto_connect: bodyEl.querySelector('#al-auto-conn').checked,
+          delete_original: bodyEl.querySelector('#al-del-orig').checked,
+        };
+      };
+
+      const saveConfig = async () => {
+        const cfgPatch = collectConfig();
+        await fetch('/api/airllm/config', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(cfgPatch),
+        });
+        return cfgPatch;
+      };
+
+      bodyEl.querySelector('#al-mode').onchange = () => {
+        const isRem = bodyEl.querySelector('#al-mode').value === 'remote';
+        bodyEl.querySelector('#al-local-fields').style.display = isRem ? 'none' : 'block';
+        bodyEl.querySelector('#al-remote-fields').style.display = isRem ? 'block' : 'none';
+      };
+
+      bodyEl.querySelector('#al-save').onclick = async () => {
+        await saveConfig();
+        cachedAirllmOut = 'Saved AirLLM settings.';
+        await refreshState();
+      };
+
+      bodyEl.querySelector('#al-probe').onclick = async () => {
+        await saveConfig();
+        cachedAirllmOut = 'Probing AirLLM environment...';
+        render();
+        const r = await (await fetch('/api/airllm/status?probe=1')).json();
+        cachedAirllmOut = r.detail || r.error || JSON.stringify(r);
+        await refreshState();
+      };
+
+      bodyEl.querySelector('#al-connect').onclick = async () => {
+        const cfgPatch = await saveConfig();
+        onTriggerAnim('t3_hack');
+        cachedAirllmOut = `Loading ${cfgPatch.model} (${cfgPatch.compression})...`;
+        const r = await (await fetch('/api/airllm/connect', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: cfgPatch.model, compression: cfgPatch.compression, low_vram: cfgPatch.low_vram, max_seq_len: cfgPatch.max_seq_len, profile: cfgPatch.profile, async: true }),
+        })).json();
+        if (!r.ok) cachedAirllmOut = `Error: ${r.error || 'connect failed'}`;
+        await refreshState();
+      };
+
+      bodyEl.querySelector('#al-disconnect').onclick = async () => {
+        const r = await (await fetch('/api/airllm/disconnect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+        cachedAirllmOut = r.ok ? 'Disconnected and released VRAM.' : `Error: ${r.error}`;
+        await refreshState();
+      };
+
+      bodyEl.querySelector('#al-use-brain').onclick = async () => {
+        const cfgPatch = await saveConfig();
+        await fetch('/api/airllm/use_brain', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: !isBrain, model: cfgPatch.model }),
+        });
+        await refreshState();
+      };
+
+      bodyEl.querySelector('#al-prep-custom').onclick = async () => {
+        const cfgPatch = await saveConfig();
+        const r = await (await fetch('/api/airllm/prepare', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: cfgPatch.model, compression: cfgPatch.compression, delete_original: cfgPatch.delete_original }),
+        })).json();
+        cachedAirllmOut = r.ok ? `Started splitting ${cfgPatch.model} (${cfgPatch.compression})...` : `Error: ${r.error}`;
+        await refreshState();
+      };
+
+      const cancelBtn = bodyEl.querySelector('#al-prep-cancel');
+      if (cancelBtn) {
+        cancelBtn.onclick = async () => {
+          await fetch('/api/airllm/prepare/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+          await refreshState();
+        };
+      }
+
+      bodyEl.querySelectorAll('[data-al-select]').forEach((b) => {
+        b.onclick = async () => {
+          await fetch('/api/airllm/config', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ model: b.dataset.alSelect }),
+          });
+          await refreshState();
+        };
+      });
+
+      bodyEl.querySelectorAll('[data-al-prepare]').forEach((b) => {
+        b.onclick = async () => {
+          const comp = bodyEl.querySelector('#al-comp').value;
+          const delOrig = bodyEl.querySelector('#al-del-orig').checked;
+          const r = await (await fetch('/api/airllm/prepare', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ model: b.dataset.alPrepare, compression: comp, delete_original: delOrig }),
+          })).json();
+          cachedAirllmOut = r.ok ? `Started splitting ${b.dataset.alPrepare} (${comp})...` : `Error: ${r.error}`;
+          await refreshState();
+        };
+      });
+
+      bodyEl.querySelector('#al-ask-btn').onclick = async () => {
+        const promptTxt = bodyEl.querySelector('#al-prompt').value.trim();
+        if (!promptTxt) return;
+        const speak = bodyEl.querySelector('#al-ask-speak').checked;
+        cachedAirllmAsk = { ok: true, reply: 'Streaming / generating...' };
+        render();
+        cachedAirllmAsk = await (await fetch('/api/airllm/ask', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt: promptTxt, speak }),
+        })).json();
+        await refreshState();
+      };
+
+      bodyEl.querySelector('#al-toggle-logs').onclick = () => {
+        showAirllmLogs = !showAirllmLogs;
+        render();
       };
       return;
     }
@@ -544,6 +890,10 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
         { val: 'agy_cli:gemini-4-hydrogen-low', label: 'Antigravity · Gemini 4 Hydrogen (Low · fast)' },
         { val: 'agy_cli:gemini-4-hydrogen-medium', label: 'Antigravity · Gemini 4 Hydrogen (Medium)' },
         { val: 'claude_cli:haiku', label: 'Claude Haiku CLI' },
+        { val: 'airllm:deepseek-r1-32b', label: 'AirLLM · DeepSeek-R1 32B (4-bit)' },
+        { val: 'airllm:deepseek-r1-70b', label: 'AirLLM · DeepSeek-R1 70B (4-bit)' },
+        { val: 'airllm:qwen3-32b', label: 'AirLLM · Qwen3 32B (4-bit)' },
+        { val: 'airllm:qwen3-30b-a3b', label: 'AirLLM · Qwen3 30B-A3B (MoE)' },
         { val: 'ollama:qwen2.5:3b', label: 'Ollama (local)' },
         { val: 'openai_compat:local', label: 'OpenAI-Compatible Server' },
         { val: 'deterministic:soulkiller-local', label: 'Offline Deterministic' },
@@ -773,7 +1123,7 @@ export function createConsoleController({ drawerEl, tabsEl, bodyEl, titleEl, clo
     }
   }
 
-  closeBtnEl.onclick = () => onToggleDrawer(false);
+  closeBtnEl.onclick = () => { stopAirllmPoll(); onToggleDrawer(false); };
 
   return { render, tr };
 }

@@ -141,6 +141,7 @@ class ViewerServer:
             self._httpd.shutdown()
             self._httpd.server_close()
             self._httpd = None
+        self.companion.airllm.shutdown()
 
     def enqueue_clip(
         self,
@@ -339,6 +340,24 @@ def _make_handler(viewer: ViewerServer):
 
             if path == "/api/colab/usage":
                 return self._send_json(viewer.companion.colab.usage())
+
+            if path == "/api/airllm/status":
+                probe = (qs.get("probe") or ["0"])[0] in ("1", "true", "yes")
+                return self._send_json({
+                    **viewer.companion.airllm.status(check_remote=probe),
+                    "summary": viewer.companion.airllm.summary(),
+                })
+
+            if path == "/api/airllm/models":
+                snap = viewer.companion.airllm.summary()
+                return self._send_json({
+                    "ok": True,
+                    "models": snap["models"],
+                    "presets": snap["presets"],
+                    "layout": snap["layout"],
+                    "shards_root": snap["shards_root"],
+                    "free_gb": snap["free_gb"],
+                })
 
             if path == "/api/memories/export":
                 return self._send_json({"memories": viewer.companion.store.list_memories(limit=500)})
@@ -613,6 +632,93 @@ def _make_handler(viewer: ViewerServer):
                     return self._send_json(
                         viewer.companion.colab.install_packages(list(raw_pkgs), session_name=body.get("session_name"))
                     )
+
+                if path == "/api/airllm/config":
+                    patch = body.get("airllm") if isinstance(body.get("airllm"), dict) else body
+                    viewer.companion.reload_config({"app": {"airllm": patch}})
+                    return self._send_json({
+                        "ok": True,
+                        "airllm": viewer.companion.airllm.summary(),
+                        "state": viewer.companion.snapshot(),
+                    })
+
+                if path == "/api/airllm/connect":
+                    viewer.companion.trigger_animation("t3_hack", mood="mischievous")
+                    res = viewer.companion.airllm.connect(
+                        model=body.get("model"),
+                        compression=body.get("compression"),
+                        low_vram=body.get("low_vram"),
+                        max_seq_len=body.get("max_seq_len"),
+                        profile=body.get("profile"),
+                        async_load=bool(body.get("async", False)),
+                    )
+                    if res.get("ok") and not res.get("loading"):
+                        viewer.companion.store.record_audit(
+                            "airllm.connect",
+                            "ok",
+                            f"Loaded AirLLM {res.get('model') or viewer.companion.airllm.model}",
+                        )
+                    return self._send_json({"summary": viewer.companion.airllm.summary(), **res})
+
+                if path == "/api/airllm/disconnect":
+                    res = viewer.companion.airllm.disconnect()
+                    if res.get("ok"):
+                        viewer.companion.store.record_audit("airllm.disconnect", "ok", "Unloaded AirLLM model")
+                    return self._send_json({"summary": viewer.companion.airllm.summary(), **res})
+
+                if path == "/api/airllm/prepare":
+                    viewer.companion.trigger_animation("t3_hack", mood="mischievous")
+                    res = viewer.companion.airllm.start_prepare(
+                        model=body.get("model"),
+                        compression=body.get("compression"),
+                        delete_original=body.get("delete_original"),
+                    )
+                    if res.get("ok"):
+                        pj = res.get("prepare_job") or {}
+                        viewer.companion.store.record_audit(
+                            "airllm.prepare",
+                            "started",
+                            f"Preparing {pj.get('model')} ({pj.get('compression')})",
+                        )
+                    return self._send_json({"summary": viewer.companion.airllm.summary(), **res})
+
+                if path == "/api/airllm/prepare/cancel":
+                    res = viewer.companion.airllm.cancel_prepare()
+                    viewer.companion.store.record_audit("airllm.prepare", "cancelled", "Cancelled AirLLM split job")
+                    return self._send_json({"summary": viewer.companion.airllm.summary(), **res})
+
+                if path == "/api/airllm/ask":
+                    prompt_txt = str(body.get("prompt", "")).strip()
+                    if not prompt_txt:
+                        return self._send_json({"ok": False, "error": "prompt is required"}, status=400)
+                    res = viewer.companion.airllm.ask(
+                        prompt_txt,
+                        system_prompt=body.get("system"),
+                        max_new_tokens=body.get("max_new_tokens"),
+                    )
+                    if res.get("ok") and body.get("speak") and res.get("reply"):
+                        viewer.companion.speak_line(str(res["reply"]), mood="happy", animation="happy_hop")
+                    return self._send_json({"summary": viewer.companion.airllm.summary(), **res})
+
+                if path == "/api/airllm/use_brain":
+                    enabled = bool(body.get("enabled", True))
+                    if enabled:
+                        model_name = str(body.get("model") or viewer.companion.airllm.model or "deepseek-r1-32b").strip()
+                        viewer.companion.reload_config({
+                            "app": {
+                                "brain": {"provider": "airllm", "model": model_name},
+                                "airllm": {"model": model_name},
+                            }
+                        })
+                        viewer.companion.store.record_audit("airllm.use_brain", "ok", f"Switched brain to airllm/{model_name}")
+                    else:
+                        fb_prov = str(body.get("fallback_provider") or "agy_cli")
+                        fb_model = str(body.get("fallback_model") or "gemini-4-hydrogen-low")
+                        viewer.companion.reload_config({
+                            "app": {"brain": {"provider": fb_prov, "model": fb_model}}
+                        })
+                        viewer.companion.store.record_audit("airllm.use_brain", "disabled", f"Restored brain to {fb_prov}/{fb_model}")
+                    return self._send_json({"ok": True, "enabled": enabled, "state": viewer.companion.snapshot()})
 
                 return self._send_json({"ok": False, "error": f"Unknown endpoint: {path}"}, status=404)
             except Exception as exc:

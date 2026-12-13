@@ -70,6 +70,14 @@ def load_config(config_dir: Path | str | None = None) -> dict[str, Any]:
         app.setdefault("colab", {})["session_name"] = os.getenv("CAPRI_COLAB_SESSION", "").strip()
     if os.getenv("CAPRI_COLAB_AUTH"):
         app.setdefault("colab", {})["auth"] = os.getenv("CAPRI_COLAB_AUTH", "").strip().lower()
+    if os.getenv("CAPRI_AIRLLM_REPO_PATH") or os.getenv("AIRLLM_LOCAL_DIR"):
+        app.setdefault("airllm", {})["repo_path"] = (
+            os.getenv("CAPRI_AIRLLM_REPO_PATH") or os.getenv("AIRLLM_LOCAL_DIR") or ""
+        ).strip()
+    if os.getenv("CAPRI_AIRLLM_URL"):
+        app.setdefault("airllm", {})["remote_url"] = os.getenv("CAPRI_AIRLLM_URL", "").strip().rstrip("/")
+    if os.getenv("CAPRI_AIRLLM_PYTHON"):
+        app.setdefault("airllm", {})["python_path"] = os.getenv("CAPRI_AIRLLM_PYTHON", "").strip()
 
     brain = app.get("brain", {})
     asr_cfg = app.get("asr", {})
@@ -106,6 +114,7 @@ def load_config(config_dir: Path | str | None = None) -> dict[str, Any]:
         "agy_cli": brain.get("agy_cli", {}),
         "ollama": brain.get("ollama", {}),
         "openai_compat": brain.get("openai_compat", {}),
+        "airllm": app.get("airllm", {}),
         "asr": asr_cfg.get("backend", "local"),
         "whisper": asr_cfg.get("whisper", {}),
         "tts": tts_cfg.get("backend", "kokoro"),

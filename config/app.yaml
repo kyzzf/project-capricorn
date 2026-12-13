@@ -51,6 +51,24 @@ brain:
     base_url: http://127.0.0.1:1234/v1
     api_key_env: CAPRI_LLM_API_KEY
     timeout: 90
+airllm:
+  mode: local
+  repo_path: ''
+  storage_dir: models/airllm
+  python_path: ''
+  remote_url: ''
+  api_key_env: AIRLLM_API_KEY
+  hf_token_env: HF_TOKEN
+  model: deepseek-r1-32b
+  compression: 4bit
+  max_new_tokens: 256
+  max_seq_len: 1024
+  low_vram: false
+  profile: false
+  delete_original: true
+  strip_thinking: true
+  auto_connect: false
+  timeout: 300
 asr:
   backend: colab
   sample_rate: 16000

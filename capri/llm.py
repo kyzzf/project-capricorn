@@ -29,13 +29,16 @@ def reset_provider_cooldown() -> None:
 
 
 def _strip_streaming_tags(raw: str) -> str:
-    """Clean partial `[mood:...]`, `[anim:...]`, `[t3:...]` tags for live speech-bubble display."""
+    """Clean partial `[mood:...]`, `[anim:...]`, `[t3:...]`, and `<think>...</think>` tags for live speech-bubble display."""
     text = raw or ""
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S | re.I)
+    text = re.sub(r"<think>.*$", "", text, flags=re.S | re.I)
     text = _MOOD_RE.sub("", text, count=1)
     text = _ANIM_RE.sub(" ", text)
     text = _T3_ACTION_RE.sub(" ", text)
-    # Hide an incomplete trailing/leading tag while it is mid-token (e.g. "[mood:hap")
+    # Hide an incomplete trailing/leading tag while it is mid-token (e.g. "[mood:hap" or "<thi")
     text = re.sub(r"\[(?:mood|anim|t3)[^\]]*$", "", text, flags=re.I)
+    text = re.sub(r"<t(?:h(?:i(?:n(?:k)?)?)?)?$", "", text, flags=re.I)
     return text.strip()
 
 VALID_MOODS = ("neutral", "happy", "relaxed", "thinking", "surprised", "angry", "sad", "mischievous")
@@ -44,7 +47,7 @@ VALID_ANIMS = (
     "mischievous_grin", "glitch_eyes", "annoyed", "sleepy", "t3_hack",
 )
 _MOOD_RE = re.compile(r"^\s*\[mood:([a-z_]+)\]\s*", re.I)
-_ANIM_RE = re.compile(r"\s*\[anim:([a-z_]+)\]\s*", re.I)
+_ANIM_RE = re.compile(r"\s*\[anim:([a-z0-9_]+)\]\s*", re.I)
 _T3_ACTION_RE = re.compile(r"\s*\[t3:(start|threads|send|status)(?:\s+([^\]]+))?\]\s*", re.I)
 
 
@@ -228,6 +231,20 @@ def check(cfg: dict[str, Any]) -> dict[str, Any]:
         except requests.RequestException:
             return {"ok": False, "provider": "openai_compat", "model": model, "detail": f"No server at {base_url}."}
 
+    if provider == "airllm":
+        from capri.airllm_bridge import get_airllm_bridge
+
+        bridge = get_airllm_bridge(cfg)
+        st = bridge.status(check_remote=False)
+        return {
+            "ok": bool(st.get("ok")),
+            "provider": "airllm",
+            "model": str(st.get("model") or model or bridge.model),
+            "connected": bool(st.get("connected")),
+            "mode": st.get("mode", "local"),
+            "detail": st.get("detail", "AirLLM status unavailable."),
+        }
+
     return {"ok": False, "provider": provider, "model": model, "detail": f"Unknown provider: {provider}"}
 
 
@@ -396,6 +413,78 @@ def generate_reply(
             return _unpack(raw, "openai_compat", model)
         except Exception as exc:
             return _deterministic_fallback(user_text, cfg, i18n, reason=f"Local server unavailable ({exc})")
+
+    if provider == "airllm":
+        from capri.airllm_bridge import get_airllm_bridge
+
+        bridge = get_airllm_bridge(cfg)
+        acfg = cfg.get("airllm", {})
+        air_model = model if model and model not in ("gemini-4-hydrogen-low", "haiku") else bridge.model
+        if air_model and air_model != bridge.model and not bridge._connected:
+            bridge.model = air_model
+
+        def _air_partial(partial_txt: str) -> None:
+            if on_partial is None:
+                return
+            clean = _strip_streaming_tags(partial_txt)
+            if clean:
+                try:
+                    on_partial(clean)
+                except Exception:
+                    pass
+
+        air_res = bridge.generate(
+            messages,
+            max_new_tokens=int(acfg.get("max_new_tokens", bridge.max_new_tokens)),
+            on_partial=_air_partial if on_partial is not None else None,
+            strip_thinking=bool(acfg.get("strip_thinking", bridge.strip_thinking)),
+        )
+        if air_res.get("ok"):
+            used = str(air_res.get("model") or air_model)
+            out = _unpack(str(air_res.get("reply") or ""), "airllm", used)
+            out["thinking"] = air_res.get("thinking", "")
+            out["tokens"] = air_res.get("tokens", 0)
+            out["elapsed"] = air_res.get("elapsed", 0.0)
+            out["sec_per_tok"] = air_res.get("sec_per_tok", 0.0)
+            out["peak_vram_gb"] = air_res.get("peak_vram_gb", 0.0)
+            return out
+
+        air_err = str(air_res.get("error") or "AirLLM unavailable")
+        fb_prov = str(cfg.get("llm_fallback_provider", "")).lower()
+        fb_model = str(cfg.get("llm_fallback_model", ""))
+        if fb_prov == "agy_cli":
+            try:
+                raw = _call_agy_cli(
+                    system_prompt, recent_history, user_text, fb_model or "gemini-4-hydrogen-low", cfg,
+                    image_path=image_path, on_partial=on_partial,
+                )
+                res = _unpack(raw, "agy_cli", fb_model or "gemini-4-hydrogen-low")
+                res["fallback_from"] = "airllm"
+                return res
+            except Exception as fb_exc:
+                return _deterministic_fallback(
+                    user_text,
+                    cfg,
+                    i18n,
+                    reason=f"AirLLM unavailable ({air_err}); agy fallback unavailable ({fb_exc})",
+                )
+        if fb_prov == "claude_cli":
+            try:
+                raw = _call_claude_cli(
+                    system_prompt, recent_history, user_text, fb_model or "haiku", cfg,
+                    image_path=image_path, on_partial=on_partial,
+                )
+                res = _unpack(raw, "claude_cli", fb_model or "haiku")
+                res["fallback_from"] = "airllm"
+                return res
+            except Exception as fb_exc:
+                return _deterministic_fallback(
+                    user_text,
+                    cfg,
+                    i18n,
+                    reason=f"AirLLM unavailable ({air_err}); Claude fallback unavailable ({fb_exc})",
+                )
+        return _deterministic_fallback(user_text, cfg, i18n, reason=f"AirLLM unavailable ({air_err})")
 
     if provider == "t3" and t3_bridge is not None and t3_bridge.is_available():
         prompt = f"{system_prompt}\n\n{user_name}: {user_text}"

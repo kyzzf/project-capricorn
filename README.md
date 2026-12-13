@@ -21,7 +21,11 @@
   - Plug-in zip archives in `engrams/*.engram` (all 11 CAPRI Engrams included) and `modules/*.module` (e.g. `desk-vibes.module`) automatically unpack to `.runtime/<id>/` at startup.
   - Attach any Python script, skill, slash command, lifecycle hook (`on_boot`, `on_command`, `on_message`, `on_idle`, `on_t3_event`), or language overlay—no capability limits once enabled via the per-kit BLACKWALL toggle in the **Kit Dev** tab.
 - **Sandboxed Claude Haiku CLI + External T3 Code Bridge**:
-  - Default chat runs `claude -p --model haiku --tools "" --no-session-persistence` so base conversation never touches files or runs shell commands—only prompts T3 Code via [`capri/t3_bridge.py`](./capri/t3_bridge.py) (`t3` CLI). Also supports local free Ollama, LM Studio/`llama-server`, and deterministic offline fallback.
+  - Default chat runs `claude -p --model haiku --tools "" --no-session-persistence` so base conversation never touches files or runs shell commands—only prompts T3 Code via [`capri/t3_bridge.py`](./capri/t3_bridge.py) (`t3` CLI). Also supports local free Ollama, LM Studio/`llama-server`, **AirLLM local layer-streaming**, and deterministic offline fallback.
+- **AirLLM Local Layer-Streaming (`kyzzf/airllm-local`)**:
+  - Dedicated **AirLLM** tab in Capri's head-click Relic Console + `/airllm` commands + `provider: airllm` brain toggle.
+  - Connect directly to an existing `airllm-local` repo & `.venv` (reusing split 4-bit shards and HF cache without heavy-ML bloat in CAPRI's core `.venv`), run CAPRI's built-in low-RAM 4-bit safetensors stream-splitter (`--prepare`), or bridge across machines (e.g., macOS CAPRI -> Windows RTX 3080 over Tailscale) using `python -m capri.airllm_worker --serve --host 0.0.0.0 --port 8099`.
+  - Built-in presets (`deepseek-r1-32b`, `deepseek-r1-70b`, `qwen3-32b`, `qwen3-30b-a3b`) plus custom Hugging Face repo IDs, with automatic `<think>...</think>` stripping for Capri chat and TTS.
 - **100% Local Free Voice & Ears**:
   - **Ears:** Faster-Whisper (`base.en`, CPU `int8` or CUDA) via native desktop mic, terminal PTT, or VAD.
   - **Voice:** Kokoro-82M ONNX linear voice blend (`af_bella` + `af_sky` + `af_nova`, speed `1.13`) played natively on speakers with 30 fps frame-synced lip-sync, plus System OS TTS fallback, GPT-SoVITS voice cloning, and optional Edge TTS.

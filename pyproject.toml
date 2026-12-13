@@ -19,6 +19,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+airllm = [
+    "airllm>=2.11.0",
+    "huggingface-hub>=0.25.0",
+    "tqdm>=4.66.0",
+]
 edge = [
     "edge-tts>=7.0.0",
 ]
